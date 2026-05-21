@@ -42,48 +42,92 @@ const isDangerousCommand = (code) =>
   DANGER_PATTERNS.some(p => p.test(code));
 
 // ════════════════════════════════════════════════════════════════════════════
-// ✅ 로그 민감정보 마스킹 유틸리티 (브라우저 단)
+// ✅ 로그 민감정보 마스킹 — 현업 베스트 프랙티스
+//
+// 1. 화면 표시: ████ (시각적 완전 차단 — API Key 방식과 동일)
+// 2. AI 전달:   {MASKED_IP_1} 토큰 방식 (같은 값→같은 토큰, AI가 문맥 유지 가능)
 // ════════════════════════════════════════════════════════════════════════════
+
+const MASK_CHAR = '█'; // 마스킹 문자
+
+// 화면용: 원문 길이에 비례해 ████ 로 치환
+const visualMask = (value, label) => {
+  const blocks = Math.max(4, Math.min(value.length, 12));
+  return `[${label}:${MASK_CHAR.repeat(blocks)}]`;
+};
+
+// AI 전달용: {TOKEN_TYPE_N} 형태 (같은 값=같은 토큰)
+const createTokenizer = () => {
+  const map = new Map();
+  let counters = {};
+  return (value, type) => {
+    if (map.has(value)) return map.get(value);
+    counters[type] = (counters[type] || 0) + 1;
+    const token = `{${type}_${counters[type]}}`;
+    map.set(value, token);
+    return token;
+  };
+};
+
 const maskSensitiveLog = (text) => {
-  if (!text) return { masked: text, changed: false };
-  let result = text;
+  if (!text) return { masked: text, maskedForAI: text, changed: false };
+
+  const tokenize = createTokenizer();
+  let visual = text;      // 화면에 보여줄 버전
+  let forAI = text;       // AI에 전달할 버전
   let changed = false;
 
   const rules = [
     // IPv4
-    { re: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, tag: '[MASKED_IP]' },
+    { re: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, type: 'IP' },
     // IPv6
-    { re: /\b([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b/g, tag: '[MASKED_IP]' },
+    { re: /\b([0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, type: 'IP' },
     // 이메일
-    { re: /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, tag: '[MASKED_EMAIL]' },
-    // 비밀번호/시크릿 패턴
-    { re: /(password|passwd|pwd|secret|token|key|auth|credential|api_key|apikey)[\s=:'"]+\S+/gi, tag: '[MASKED_SECRET]' },
-    // JWT 토큰
-    { re: /eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*/g, tag: '[MASKED_JWT]' },
-    // AWS 키
-    { re: /AKIA[0-9A-Z]{16}/g, tag: '[MASKED_AWS_KEY]' },
-    // 신용카드
-    { re: /\b\d{4}[\s\-]\d{4}[\s\-]\d{4}[\s\-]\d{4}\b/g, tag: '[MASKED_CARD]' },
-    // ✅ 서버 호스트명 패턴 (예: web-server-01, db.prod.company.com)
-    { re: /\b(?:[a-z0-9][a-z0-9\-]{2,}\.){2,}[a-z]{2,}\b/gi, tag: '[MASKED_HOST]' },
-    // ✅ Linux 계정명 (예: user@hostname, root, ubuntu, admin in log context)
-    { re: /\b(user|username|login|account|uid|gid|owner)\s*[:=]\s*\S+/gi, tag: '[MASKED_ACCOUNT]' },
-    // ✅ SSH/sudo 관련 계정
-    { re: /(?:ssh|sudo|su)\s+(?:-[a-z]+\s+)*([a-z_][a-z0-9_\-]{2,})/g, tag: (m) => m.replace(/([a-z_][a-z0-9_\-]{2,})$/, '[MASKED_ACCOUNT]') },
-    // ✅ 파일 경로의 사용자 디렉토리
-    { re: /\/home\/([a-z_][a-z0-9_\-]+)/g, tag: '/home/[MASKED_USER]' },
-    // ✅ DB 접속 정보 (DSN 형태)
-    { re: /[a-z]+:\/\/([^:]+):([^@]+)@/g, tag: '[DB_USER]:[MASKED_PASS]@' },
+    { re: /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, type: 'EMAIL' },
+    // JWT
+    { re: /eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*/g, type: 'JWT' },
+    // AWS Key
+    { re: /AKIA[0-9A-Z]{16}/g, type: 'AWS_KEY' },
+    // 비밀번호/시크릿 (값만 마스킹)
+    { re: /(password|passwd|pwd|secret|token|apikey|api_key|auth|credential)\s*[:='"]\s*(\S+)/gi, type: 'SECRET', valueGroup: 2 },
+    // DB DSN (유저:패스워드 부분)
+    { re: /[a-z]+:\/\/([^:@\s]+):([^@\s]+)@/gi, type: 'DB_CRED', valueGroup: 1 },
+    // 홈 디렉토리 사용자명
+    { re: /\/home\/([a-z_][a-z0-9_\-]{1,31})/g, type: 'USER', valueGroup: 1 },
+    // sudo/su/ssh 뒤 계정명
+    { re: /\b(?:sudo|su|ssh)\s+(?:-[a-zA-Z]+\s+)*([a-z_][a-z0-9_\-]{2,})/g, type: 'USER', valueGroup: 1 },
+    // server hostname (FQDN 형태만 — 3단계 이상)
+    { re: /\b([a-z0-9][a-z0-9\-]{1,}\.){2,}[a-z]{2,}\b/g, type: 'HOST' },
+    // user=xxx, uid=xxx 형태
+    { re: /\b(user|uid|gid|owner|account|login)\s*=\s*(\S+)/gi, type: 'USER', valueGroup: 2 },
   ];
 
   for (const rule of rules) {
-    const replaced = typeof rule.tag === 'function'
-      ? result.replace(rule.re, rule.tag)
-      : result.replace(rule.re, rule.tag);
-    if (replaced !== result) { changed = true; result = replaced; }
+    const testVisual = visual.replace(rule.re, (match, ...groups) => {
+      changed = true;
+      // valueGroup이 있으면 해당 그룹만 마스킹
+      if (rule.valueGroup !== undefined) {
+        const val = groups[rule.valueGroup - 1];
+        if (!val) return match;
+        return match.replace(val, visualMask(val, rule.type));
+      }
+      return visualMask(match, rule.type);
+    });
+
+    const testForAI = forAI.replace(rule.re, (match, ...groups) => {
+      if (rule.valueGroup !== undefined) {
+        const val = groups[rule.valueGroup - 1];
+        if (!val) return match;
+        return match.replace(val, tokenize(val, rule.type));
+      }
+      return tokenize(match, rule.type);
+    });
+
+    visual = testVisual;
+    forAI = testForAI;
   }
 
-  return { masked: result, changed };
+  return { masked: visual, maskedForAI: forAI, changed };
 };
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -114,16 +158,9 @@ const MODEL_OPTIONS = {
       costTier: 1,
     },
     {
-      id: 'gemini-2.0-flash',
-      label: 'Gemini 2.0 Flash',
-      badge: { ko: '💰', en: '💰' },
-      costNote: { ko: '저비용', en: 'Low cost' },
-      costTier: 1,
-    },
-    {
       id: 'gemini-2.5-pro',
       label: 'Gemini 2.5 Pro',
-      badge: { ko: '🔥', en: '🔥' },
+      badge: { ko: '🔥 고성능', en: '🔥 High-end' },
       costNote: { ko: '고성능 · 고비용', en: 'High performance · High cost' },
       costTier: 3,
     },
@@ -915,21 +952,43 @@ export default function App() {
   const maxCatCount = Math.max(...Object.values(categoryCounts));
 
   const translateMessage = async (text, targetLang, msgId) => {
-    if (!apiKeys[llmProvider]) return;
+    if (!apiKeys[llmProvider] || !text?.trim()) return;
     try {
       const res = await fetchLLM({
-        messages:[{role:'user',content:`Translate to ${targetLang==='ko'?'Korean':'English'} (keep IT terms in English). Return ONLY the translated text.\n\n${text}`}],
-        systemPrompt:'You are an expert IT translator. Provide direct translation without markdown.',
+        messages:[{role:'user',content:targetLang==='ko'
+          ? `다음 텍스트를 한국어로만 번역하세요. IT 기술 용어(명령어, 파일명, 에러코드 등)는 영어 그대로 유지. 번역문만 출력하고 설명 금지.\n\n${text}`
+          : `Translate the following to English only. Keep IT technical terms, commands, filenames, error codes as-is. Output translation only, no explanation.\n\n${text}`
+        }],
+        systemPrompt: targetLang==='ko'
+          ? '당신은 IT 전문 번역가입니다. 반드시 한국어로만 번역하세요. 영어로 답하지 마세요.'
+          : 'You are an IT professional translator. Translate to English ONLY. Do NOT respond in Korean.',
       });
       if (res.text) {
         setMessages(prev=>prev.map(m=>m.id===msgId?{...m,content:{...m.content,[targetLang]:res.text.trim()}}:m));
         if (res.usage.total>0) {
-          setTokens(prev=>({...prev,total:prev.total+res.usage.total,transKo:targetLang==='ko'?prev.transKo+res.usage.total:prev.transKo,transEn:targetLang==='en'?prev.transEn+res.usage.total:prev.transEn,chat:prev.chat+res.usage.total}));
+          setTokens(prev=>({...prev,total:prev.total+res.usage.total,
+            transKo:targetLang==='ko'?prev.transKo+res.usage.total:prev.transKo,
+            transEn:targetLang==='en'?prev.transEn+res.usage.total:prev.transEn,
+            chat:prev.chat+res.usage.total}));
           updateTokenHistory(res.usage.total);
         }
       }
     }catch{}
   };
+
+  // ✅ 언어 전환 시: 아직 번역이 없는 CUSTOM_CHAT 메시지를 일괄 번역 요청
+  useEffect(() => {
+    if (!apiKeys[llmProvider]) return;
+    const untranslated = messages.filter(m =>
+      m.type === 'CUSTOM_CHAT' && m.content && !m.content[lang]
+    );
+    untranslated.slice(0, 3).forEach(m => { // 한 번에 최대 3개만 (토큰 절약)
+      const srcLang = m.originalLang || (lang === 'ko' ? 'en' : 'ko');
+      const srcText = m.content[srcLang];
+      if (srcText) translateMessage(srcText, lang, m.id);
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang]);
 
   const handleCategoryClick = (catName) => {
     wakeUpSpeechEngine();
@@ -1097,16 +1156,18 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
 Respond ONLY with the JSON below. No other text. Write ALL values in English.
 {"id":"TS-DYNAMIC-AI","title":"Issue title in English","rootCause":"Root cause in English","resolution":"Step-by-step resolution in English","cliMock":"Commands starting with $ (no backticks)","insight":"Ansible Playbook ${TBQ}yaml\ncontent\n${TBQ} format"}`;
 
-    // ✅ 민감정보 마스킹 — AI 전달 전 + textarea에도 마스킹 반영
-    const { masked: maskedLog, changed: wasChanged } = maskSensitiveLog(logInput);
+    // ✅ 민감정보 마스킹
+    // - visual(masked): textarea에 ████ 형태로 표시 (시각적 차단)
+    // - forAI(maskedForAI): AI에는 {IP_1} 토큰으로 전달 (문맥 유지)
+    const { masked: maskedVisual, maskedForAI, changed: wasChanged } = maskSensitiveLog(logInput);
     if (wasChanged) {
-      setLogInput(maskedLog);  // ← textarea에도 마스킹된 값으로 표시
+      setLogInput(maskedVisual);  // textarea에 ████ 마스킹 표시
       setLogMaskedNotice(true);
     }
 
     try {
       const result=await fetchLLM({
-        messages:[{role:'user',content:`${lang==='ko'?'언어: 한국어':'Language: English'}\n\nError Log:\n${maskedLog}`}],
+        messages:[{role:'user',content:`${lang==='ko'?'언어: 한국어':'Language: English'}\n\nError Log:\n${maskedForAI}`}],
         systemPrompt,
         isJsonMode:true,
       });
