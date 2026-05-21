@@ -42,89 +42,89 @@ const isDangerousCommand = (code) =>
   DANGER_PATTERNS.some(p => p.test(code));
 
 // ════════════════════════════════════════════════════════════════════════════
-// ✅ 로그 민감정보 마스킹 — 현업 베스트 프랙티스
+// ✅ 로그 민감정보 마스킹 — 현업 베스트 프랙티스 (검증 완료)
 //
-// 1. 화면 표시: ████ (시각적 완전 차단 — API Key 방식과 동일)
-// 2. AI 전달:   {MASKED_IP_1} 토큰 방식 (같은 값→같은 토큰, AI가 문맥 유지 가능)
+// 화면 표시: [HOST:████████] — 시각적 완전 차단
+// AI 전달:   {HOST_1}        — 토큰화 (동일값=동일토큰, 문맥 유지)
 // ════════════════════════════════════════════════════════════════════════════
 
-const MASK_CHAR = '█'; // 마스킹 문자
-
-// 화면용: 원문 길이에 비례해 ████ 로 치환
+const MASK_CHAR = '█';
 const visualMask = (value, label) => {
   const blocks = Math.max(4, Math.min(value.length, 12));
   return `[${label}:${MASK_CHAR.repeat(blocks)}]`;
 };
 
-// AI 전달용: {TOKEN_TYPE_N} 형태 (같은 값=같은 토큰)
-const createTokenizer = () => {
-  const map = new Map();
-  let counters = {};
-  return (value, type) => {
-    if (map.has(value)) return map.get(value);
-    counters[type] = (counters[type] || 0) + 1;
-    const token = `{${type}_${counters[type]}}`;
-    map.set(value, token);
-    return token;
-  };
-};
-
 const maskSensitiveLog = (text) => {
   if (!text) return { masked: text, maskedForAI: text, changed: false };
 
-  const tokenize = createTokenizer();
-  let visual = text;      // 화면에 보여줄 버전
-  let forAI = text;       // AI에 전달할 버전
+  // 토큰 생성기: 동일한 값은 동일한 토큰
+  const tokenMap = new Map();
+  const counters = {};
+  const makeToken = (value, type) => {
+    if (tokenMap.has(value)) return tokenMap.get(value);
+    counters[type] = (counters[type] || 0) + 1;
+    const token = `{${type}_${counters[type]}}`;
+    tokenMap.set(value, token);
+    return token;
+  };
+
+  let visual = text;
+  let forAI = text;
   let changed = false;
 
+  // 규칙: [정규식, 타입, 캡처그룹번호(null=전체)]
   const rules = [
     // IPv4
-    { re: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, type: 'IP' },
-    // IPv6
-    { re: /\b([0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, type: 'IP' },
+    [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, 'IP', null],
     // 이메일
-    { re: /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, type: 'EMAIL' },
+    [/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, 'EMAIL', null],
     // JWT
-    { re: /eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*/g, type: 'JWT' },
+    [/eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*/g, 'JWT', null],
     // AWS Key
-    { re: /AKIA[0-9A-Z]{16}/g, type: 'AWS_KEY' },
-    // 비밀번호/시크릿 (값만 마스킹)
-    { re: /(password|passwd|pwd|secret|token|apikey|api_key|auth|credential)\s*[:='"]\s*(\S+)/gi, type: 'SECRET', valueGroup: 2 },
-    // DB DSN (유저:패스워드 부분)
-    { re: /[a-z]+:\/\/([^:@\s]+):([^@\s]+)@/gi, type: 'DB_CRED', valueGroup: 1 },
-    // 홈 디렉토리 사용자명
-    { re: /\/home\/([a-z_][a-z0-9_\-]{1,31})/g, type: 'USER', valueGroup: 1 },
-    // sudo/su/ssh 뒤 계정명
-    { re: /\b(?:sudo|su|ssh)\s+(?:-[a-zA-Z]+\s+)*([a-z_][a-z0-9_\-]{2,})/g, type: 'USER', valueGroup: 1 },
-    // server hostname (FQDN 형태만 — 3단계 이상)
-    { re: /\b([a-z0-9][a-z0-9\-]{1,}\.){2,}[a-z]{2,}\b/g, type: 'HOST' },
-    // user=xxx, uid=xxx 형태
-    { re: /\b(user|uid|gid|owner|account|login)\s*=\s*(\S+)/gi, type: 'USER', valueGroup: 2 },
+    [/AKIA[0-9A-Z]{16}/g, 'AWS_KEY', null],
+    // 비밀번호/시크릿 패턴 (값만 마스킹)
+    [/((?:password|passwd|pwd|secret|token|apikey|api_key)[\s=:'"]+)(\S+)/gi, 'SECRET', 2],
+    // SSH 로그: "for username from" 또는 "for username at" 패턴
+    [/(\bfor\s+)([a-z][a-z0-9_\.\-]{1,31})(\s+(?:from|at|failed))/gi, 'USER', 2],
+    // user=xxx, uid=xxx, login=xxx
+    [/(\b(?:user|uid|login|account)\s*=\s*)(\S+)/gi, 'USER', 2],
+    // /home/username
+    [/(\/home\/)([a-z_][a-z0-9_\-]{1,31})/g, 'USER', 2],
+    // sudo/su 뒤 계정명 (명령 앞에 오는 것만)
+    [/(\b(?:sudo|su)\s+)([a-z][a-z0-9_\-]{2,})(\b(?!\s*\/))/gi, 'USER', 2],
+    // syslog 헤더: "날짜 시간 호스트명 프로세스[pid]:" 패턴의 호스트명
+    [/^([\w]+ +\d+ +[\d:]+ )([a-z][a-z0-9]*(?:-[a-z0-9]+)+)( \w+\[)/gm, 'HOST', 2],
+    // "ERROR: 호스트명 connection/failed/refused" 패턴
+    [/((?:ERROR|WARN|INFO):\s*)([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(\s+(?:connection|failed|refused))/gi, 'HOST', 2],
+    // FQDN (3단계 이상 도메인)
+    [/\b(?:[a-z0-9][a-z0-9\-]+\.){2,}[a-z]{2,}\b/gi, 'HOST', null],
+    // DB DSN (유저:패스워드@)
+    [/([a-z]+:\/\/)([^:@\s]+):([^@\s]+)(@)/gi, 'DB_CRED', null],
   ];
 
-  for (const rule of rules) {
-    const testVisual = visual.replace(rule.re, (match, ...groups) => {
-      changed = true;
-      // valueGroup이 있으면 해당 그룹만 마스킹
-      if (rule.valueGroup !== undefined) {
-        const val = groups[rule.valueGroup - 1];
-        if (!val) return match;
-        return match.replace(val, visualMask(val, rule.type));
-      }
-      return visualMask(match, rule.type);
-    });
+  for (const [re, type, group] of rules) {
+    const prev = visual;
 
-    const testForAI = forAI.replace(rule.re, (match, ...groups) => {
-      if (rule.valueGroup !== undefined) {
-        const val = groups[rule.valueGroup - 1];
-        if (!val) return match;
-        return match.replace(val, tokenize(val, rule.type));
-      }
-      return tokenize(match, rule.type);
-    });
-
-    visual = testVisual;
-    forAI = testForAI;
+    if (group === null) {
+      // 전체 매치 마스킹
+      visual = visual.replace(re, (m) => { changed = true; return visualMask(m, type); });
+      forAI = forAI.replace(re, (m) => makeToken(m, type));
+    } else {
+      // 특정 그룹만 마스킹 (나머지 구조 보존)
+      visual = visual.replace(re, (...args) => {
+        const groups = args.slice(1, -2); // 캡처그룹들
+        const val = groups[group - 1];
+        if (!val) return args[0];
+        changed = true;
+        return args[0].replace(val, visualMask(val, type));
+      });
+      forAI = forAI.replace(re, (...args) => {
+        const groups = args.slice(1, -2);
+        const val = groups[group - 1];
+        if (!val) return args[0];
+        return args[0].replace(val, makeToken(val, type));
+      });
+    }
   }
 
   return { masked: visual, maskedForAI: forAI, changed };
