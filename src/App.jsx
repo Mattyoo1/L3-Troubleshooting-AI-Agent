@@ -807,12 +807,8 @@ export default function App() {
     loadKeys();
   }, []);
 
-  // ✅ 로컬 KB 확장 데이터 (localStorage에서 불러오기)
   // ✅ KB 스테이징 상태 관리
   const [stagingEntries, setStagingEntries] = useState(() => getStaging());
-  useEffect(() => {
-    setLocalKbEntries({ ko: getLocalKB('ko'), en: getLocalKB('en') });
-  }, []);
 
   // ✅ 프로바이더별 선택된 모델 (localStorage 영속 저장)
   const [selectedModels, setSelectedModels] = useState(() => {
