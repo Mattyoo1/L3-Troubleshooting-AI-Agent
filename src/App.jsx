@@ -814,7 +814,14 @@ export default function App() {
   const [selectedModels, setSelectedModels] = useState(() => {
     try {
       const saved = localStorage.getItem('selected_models_v2');
-      return saved ? { ...DEFAULT_MODELS, ...JSON.parse(saved) } : { ...DEFAULT_MODELS };
+      const parsed = saved ? { ...DEFAULT_MODELS, ...JSON.parse(saved) } : { ...DEFAULT_MODELS };
+      // ✅ 유효하지 않은 모델ID 정리 (구버전 gemini-2.0-flash 등 제거)
+      const cleaned = { ...DEFAULT_MODELS };
+      for (const [provider, modelId] of Object.entries(parsed)) {
+        const validIds = MODEL_OPTIONS[provider]?.map(m => m.id) || [];
+        cleaned[provider] = validIds.includes(modelId) ? modelId : DEFAULT_MODELS[provider];
+      }
+      return cleaned;
     } catch { return { ...DEFAULT_MODELS }; }
   });
 
@@ -998,6 +1005,9 @@ ${JSON.stringify({ title: srcData.title, rootCause: srcData.rootCause, resolutio
   const [logMaskedNotice, setLogMaskedNotice] = useState(false);
   // 0=프로바이더선택, 1=모델선택, 2=API키입력, 3=완료
   const [llmStep, setLlmStep] = useState(0);
+  // ✅ KB 스테이징 모달 상태 — 반드시 useCallback 전에 선언 (훅 순서 규칙)
+  const [kbApplyModal, setKbApplyModal] = useState(false);
+  const [kbStagingView, setKbStagingView] = useState(false);
   const messagesEndRef = useRef(null);
   const currentInputRef = useRef('');
   const recognitionRef = useRef(null);
@@ -1383,12 +1393,11 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
   const handleDownloadAnsible=useCallback((sol)=>{if(!sol?.insight)return;let c='# Parsing failed.';if(sol.insight.includes(TBQ+'yaml')){const p=sol.insight.split(TBQ+'yaml');if(p.length>1)c=p[1].split(TBQ)[0].trim();}downloadFile(`fix_${sol.id}.yml`,c);},[downloadFile]);
   const handleDownloadShell=useCallback((sol)=>{if(!sol)return;let c='#!/bin/bash\n\n';if(sol.insight?.includes(TBQ+'bash')){const p=sol.insight.split(TBQ+'bash');if(p.length>1){c+=p[1].split(TBQ)[0].trim();downloadFile(`fix_${sol.id}.sh`,c);return;}}sol.cliMock?.split('\n').forEach(l=>{if(l?.trim().startsWith('$'))c+=l.replace(/^\$\s*/,'')+'\n';});downloadFile(`fix_${sol.id}.sh`,c.trim());},[downloadFile]);
 
-  // ✅ KB 스테이징 상태: staged(임시) / approved(승인) / rejected(반려)
-  const [kbApplyModal, setKbApplyModal] = useState(false); // 적용 확인 모달
-  const [kbStagingView, setKbStagingView] = useState(false); // 스테이징 목록 모달
-  const currentKey = apiKeys[llmProvider];
-  const currentModel = selectedModels[llmProvider];
-  const currentModelInfo = MODEL_OPTIONS[llmProvider]?.find(m=>m.id===currentModel);
+  // ✅ 안전한 null 가드 — undefined 접근 크래시 방지
+  const currentKey = apiKeys[llmProvider] || '';
+  const currentModel = selectedModels[llmProvider] || DEFAULT_MODELS[llmProvider] || '';
+  const currentCfg = PROVIDER_CONFIG[llmProvider] || PROVIDER_CONFIG['gemini'];
+  const currentModelInfo = MODEL_OPTIONS[llmProvider]?.find(m => m.id === currentModel) || null;
   // ✅ badge/costNote 언어별 추출 헬퍼
   const modelBadge = (m) => typeof m?.badge === 'object' ? (m.badge[lang]||m.badge.ko) : (m?.badge||'');
   const modelCostNote = (m) => typeof m?.costNote === 'object' ? (m.costNote[lang]||m.costNote.ko) : (m?.costNote||'');
@@ -1512,7 +1521,7 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
                 <div className="flex items-center justify-center gap-1.5 mt-1">
                   <span className={`text-[10px] font-bold ${providerText[llmProvider]}`}>{currentCfg.emoji} {currentCfg.label}</span>
                   <span className="text-slate-300 dark:text-slate-600">·</span>
-                  <span className="text-[10px] text-slate-400 font-mono">{currentModel.split('-').slice(0,3).join('-')}</span>
+                  <span className="text-[10px] text-slate-400 font-mono">{currentModel ? currentModel.split('-').slice(0,3).join('-') : ''}</span>
                   <span className="text-emerald-500 text-[8px]">●</span>
                 </div>
               ) : (
