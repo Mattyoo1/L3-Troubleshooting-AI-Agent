@@ -96,6 +96,8 @@ const maskSensitiveLog = (text) => {
     [/^([\w]+ +\d+ +[\d:]+ )([a-z][a-z0-9]*(?:-[a-z0-9]+)+)( \w+\[)/gm, 'HOST', 2],
     // "ERROR: 호스트명 connection/failed/refused" 패턴
     [/((?:ERROR|WARN|INFO):\s*)([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(\s+(?:connection|failed|refused))/gi, 'HOST', 2],
+    // ✅ SSH user@hostname 패턴 (ssh root@db-slave-01)
+    [/(ssh\s+\w+@)([a-z0-9][a-z0-9\-]{2,})/gi, 'HOST', 2],
     // FQDN (3단계 이상 도메인)
     [/\b(?:[a-z0-9][a-z0-9\-]+\.){2,}[a-z]{2,}\b/gi, 'HOST', null],
     // DB DSN (유저:패스워드@)
@@ -735,8 +737,26 @@ export default function App() {
   const [activeView, setActiveView] = useState('chat');
   const [logInput, setLogInput] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
+  // ✅ matchedSolution: 다국어 구조 { id, ko: {...}, en: {...} }
+  // 언어별 별도 저장 → 전환 시 재분석 없이 즉시 표시 가능
   const [matchedSolution, setMatchedSolution] = useState(null);
   const [executionStatus, setExecutionStatus] = useState('idle');
+
+  // ✅ lang 전환 시 KB 내장 항목 업데이트
+  useEffect(() => {
+    setMatchedSolution(prev => {
+      if (!prev || !prev.id) return prev;
+      // KB 내장 항목: kbData[lang]에서 재조회
+      const kbItem = kbData[lang].find(item => item.id === prev.id);
+      if (kbItem) return { ...prev, [lang]: kbItem };
+      return prev; // AI 생성 항목: fetchLLM 선언 후 별도 useEffect에서 처리
+    });
+  }, [lang]);
+
+  // matchedSolution 현재 언어 데이터 (렌더링용 — fetchLLM 선언 전에도 계산 가능)
+  const currentSol = matchedSolution
+    ? (matchedSolution[lang] || matchedSolution[lang === 'ko' ? 'en' : 'ko'] || null)
+    : null;
   const [isAdmin, setIsAdmin] = useState(false);
   const [userRole, setUserRole] = useState('USER');
 
@@ -891,6 +911,52 @@ export default function App() {
     }
     throw new Error(lang==='ko'?'API 타임아웃: 서버가 응답하지 않습니다.':'API timeout.');
   }, [llmProvider, apiKeys, selectedModels, tokenHistory, t, lang]);
+
+  // ✅ AI 생성 솔루션의 언어 전환 번역 (fetchLLM 이후에 선언해야 함)
+  const translateSolution = useCallback(async (sol, targetLang) => {
+    if (!sol || !apiKeys[llmProvider]) return;
+    const srcData = sol[targetLang === 'ko' ? 'en' : 'ko'];
+    if (!srcData?.title) return;
+    const isKo = targetLang === 'ko';
+    try {
+      const res = await fetchLLM({
+        messages: [{
+          role: 'user',
+          content: `Translate ONLY the JSON values below to ${isKo ? 'Korean' : 'English'}.
+Rules: ${isKo ? '반드시 한국어로만. 영어 혼용 금지.' : 'English ONLY. No Korean.'}
+Keep unchanged: CLI commands ($...), error codes, file paths, technical terms.
+Return ONLY valid JSON, no explanation, no markdown.
+
+${JSON.stringify({ title: srcData.title, rootCause: srcData.rootCause, resolution: srcData.resolution })}`
+        }],
+        systemPrompt: isKo
+          ? '당신은 IT 전문 번역가. 반드시 한국어로만 번역하세요. JSON만 출력하세요.'
+          : 'You are an IT professional translator. Translate to English ONLY. Output JSON only.',
+        isJsonMode: true,
+      });
+      if (res.text) {
+        const clean = res.text.replace(/```json|```/g, '').trim();
+        const translated = JSON.parse(clean);
+        // ✅ 번역된 필드에도 cliMock 마스킹 유지
+        const mergedCliMock = srcData.cliMock; // cliMock은 이미 마스킹된 원본 사용
+        setMatchedSolution(prev => prev ? {
+          ...prev,
+          [targetLang]: { ...srcData, ...translated, cliMock: mergedCliMock },
+        } : null);
+      }
+    } catch {}
+  }, [llmProvider, apiKeys, fetchLLM]);
+
+  // ✅ lang 전환 시 AI 생성 솔루션 자동 번역 트리거
+  useEffect(() => {
+    if (!matchedSolution) return;
+    const isAI = matchedSolution.id?.startsWith('TS-DYNAMIC') || matchedSolution.id?.startsWith('TS-LOCAL');
+    if (isAI && !matchedSolution[lang]) {
+      const otherLang = lang === 'ko' ? 'en' : 'ko';
+      if (matchedSolution[otherLang]) translateSolution(matchedSolution, lang);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang, matchedSolution]);
 
   // 음성 관련
   const [isAudioMuted, setIsAudioMuted] = useState(true);
@@ -1114,7 +1180,7 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
   };
 
   const handleCLIAction=(id)=>{setActiveCLIAction(null);const cid=Date.now()+'-cli';setMessages(prev=>[...prev,{id:cid,role:'assistant',type:'CLI_ACTION',caseId:id,isNew:true}]);setActiveIncidents([]);setIsSimulating(false);};
-  const handleClearChat=()=>{setMessages([{id:Date.now()+'-init',role:'assistant',type:'INIT',isNew:false}]);setActiveCLIAction(null);setLogInput('');setMatchedSolution(null);setExecutionStatus('idle');try{window.speechSynthesis?.cancel();}catch{}};
+  const handleClearChat=()=>{setMessages([{id:Date.now()+'-init',role:'assistant',type:'INIT',isNew:false}]);setActiveCLIAction(null);setLogInput('');setMatchedSolution(null);setExecutionStatus('idle');setLogMaskedNotice(false);try{window.speechSynthesis?.cancel();}catch{}};
 
   const getDynamicContent=(msg,l)=>{
     if(msg.type==='CUSTOM_CHAT') return msg.content[l]||msg.content[msg.originalLang]||'';
@@ -1144,7 +1210,28 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
     else if(ll.includes('terraform')||ll.includes('ncloud')) found=kbData[lang][4];
     else if(ll.includes('mariadb')||ll.includes('binlog')) found=kbData[lang][5];
     else if(ll.includes('xrdp')||ll.includes('polkit')) found=kbData[lang][0];
-    if(found){setTimeout(()=>{setMatchedSolution(found);setAnalyzing(false);},1000);return;}
+    if(found){
+      // KB 내장 항목: 양쪽 언어 모두 로드
+      const otherLang = lang === 'ko' ? 'en' : 'ko';
+      const otherFound = kbData[otherLang].find(item => item.id === found.id);
+
+      // ✅ cliMock의 민감정보도 시각적 마스킹 처리
+      const maskCliMock = (entry) => {
+        if (!entry?.cliMock) return entry;
+        const { masked } = maskSensitiveLog(entry.cliMock);
+        return { ...entry, cliMock: masked };
+      };
+
+      setTimeout(()=>{
+        setMatchedSolution({
+          id: found.id,
+          [lang]: maskCliMock(found),
+          [otherLang]: otherFound ? maskCliMock(otherFound) : null,
+        });
+        setAnalyzing(false);
+      },1000);
+      return;
+    }
     if(!apiKeys[llmProvider]){alert(t.unknownLogError);setAnalyzing(false);return;}
 
     // ✅ 언어별 시스템 프롬프트 분리
@@ -1191,7 +1278,12 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
           }));
         }
 
-        setMatchedSolution(parsed);
+        // ✅ AI 생성 솔루션의 cliMock도 시각적 마스킹 처리
+        if (parsed.cliMock) {
+          const { masked } = maskSensitiveLog(parsed.cliMock);
+          parsed.cliMock = masked;
+        }
+        setMatchedSolution({ id: parsed.id || 'TS-DYNAMIC-AI', [lang]: parsed });
         if(result.usage.total>0){
           setTokens(prev=>({...prev,input:prev.input+result.usage.input,output:prev.output+result.usage.output,total:prev.total+result.usage.total,agent:prev.agent+result.usage.total,type:'API',count:result.usage.total}));
           updateTokenHistory(result.usage.total);
@@ -1697,15 +1789,24 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
                 </div>
               </div>
               {matchedSolution&&(
+                <>
+                  {/* ✅ 번역 중 표시 — 다른 언어에서 분석 후 전환 시 */}
+                  {!currentSol && (
+                    <div className="flex items-center justify-center gap-3 p-6 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
+                      <Loader2 className="w-5 h-5 animate-spin text-indigo-500"/>
+                      <span className="text-sm font-bold text-slate-500">{lang==='ko'?'번역 중...':'Translating...'}</span>
+                    </div>
+                  )}
+                  {currentSol&&(
                 <div className="bg-white dark:bg-slate-800 rounded-2xl border border-indigo-200 dark:border-indigo-500/30 overflow-x-auto custom-scrollbar shadow-xl animate-in fade-in duration-500">
                   <div className="min-w-[600px] md:min-w-full">
                     <div className="bg-indigo-50 dark:bg-indigo-900/30 border-b border-indigo-100 dark:border-indigo-500/20 p-6 flex items-start space-x-4">
                       <ShieldAlert className="w-7 h-7 text-indigo-500 shrink-0 mt-0.5"/>
                       <div className="flex-1">
-                        <h3 className="text-lg font-bold text-slate-900 dark:text-white break-words">{matchedSolution.title}</h3>
+                        <h3 className="text-lg font-bold text-slate-900 dark:text-white break-words">{currentSol.title}</h3>
                         <div className="mt-4 space-y-3">
-                          <p className="text-sm text-slate-700 dark:text-slate-300 break-words whitespace-pre-wrap"><span className="font-bold px-2 py-1 rounded mr-2 border text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-900/50 border-indigo-200 dark:border-indigo-700/50 inline-block mb-1">{t.agentRootCause}</span>{matchedSolution.rootCause}</p>
-                          <p className="text-sm text-slate-700 dark:text-slate-300 break-words whitespace-pre-wrap"><span className="font-bold px-2 py-1 rounded mr-2 border text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/50 border-emerald-200 dark:border-emerald-700/50 inline-block mb-1">{t.agentResolution}</span>{matchedSolution.resolution}</p>
+                          <p className="text-sm text-slate-700 dark:text-slate-300 break-words whitespace-pre-wrap"><span className="font-bold px-2 py-1 rounded mr-2 border text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-900/50 border-indigo-200 dark:border-indigo-700/50 inline-block mb-1">{t.agentRootCause}</span>{currentSol.rootCause}</p>
+                          <p className="text-sm text-slate-700 dark:text-slate-300 break-words whitespace-pre-wrap"><span className="font-bold px-2 py-1 rounded mr-2 border text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/50 border-emerald-200 dark:border-emerald-700/50 inline-block mb-1">{t.agentResolution}</span>{currentSol.resolution}</p>
                         </div>
                       </div>
                     </div>
@@ -1713,13 +1814,13 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 gap-3">
                         <span className="text-base font-bold text-emerald-600 dark:text-emerald-500 flex items-center gap-2"><Server className="w-5 h-5"/>{t.agentAutoScript}</span>
                         <div className="flex gap-2">
-                          <button onClick={()=>handleDownloadShell(matchedSolution)} className="flex items-center gap-1.5 text-xs border px-4 py-2.5 rounded-lg font-bold bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-white shadow-sm transition-colors"><Terminal className="w-4 h-4 text-blue-500"/>{t.shellDownload}</button>
-                          <button onClick={()=>handleDownloadAnsible(matchedSolution)} className="flex items-center gap-1.5 text-xs border px-4 py-2.5 rounded-lg font-bold bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-white shadow-sm transition-colors"><FileCode className="w-4 h-4 text-amber-500"/>{t.ansibleDownload}</button>
+                          <button onClick={()=>handleDownloadShell(currentSol)} className="flex items-center gap-1.5 text-xs border px-4 py-2.5 rounded-lg font-bold bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-white shadow-sm transition-colors"><Terminal className="w-4 h-4 text-blue-500"/>{t.shellDownload}</button>
+                          <button onClick={()=>handleDownloadAnsible(currentSol)} className="flex items-center gap-1.5 text-xs border px-4 py-2.5 rounded-lg font-bold bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-white shadow-sm transition-colors"><FileCode className="w-4 h-4 text-amber-500"/>{t.ansibleDownload}</button>
                         </div>
                       </div>
                       <div className="bg-[#0f172a] p-5 rounded-xl border border-slate-800 text-white font-mono text-xs overflow-x-auto whitespace-pre leading-relaxed mb-5 shadow-inner">
                         <div className="text-slate-500 mb-3 select-none"># {t.agentPreview}</div>
-                        {matchedSolution.cliMock?.split('\n').map((line,i)=><div key={i} className={line.startsWith('[ERROR]')?'text-red-400 font-bold':line.startsWith('[SUCCESS]')||line.startsWith('[INFO]')?'text-emerald-400':line.startsWith('$')?'text-blue-300':'text-slate-300'}>{line}</div>)}
+                        {currentSol.cliMock?.split('\n').map((line,i)=><div key={i} className={line.startsWith('[ERROR]')?'text-red-400 font-bold':line.startsWith('[SUCCESS]')||line.startsWith('[INFO]')?'text-emerald-400':line.startsWith('$')?'text-blue-300':'text-slate-300'}>{line}</div>)}
                       </div>
                       <div className="bg-slate-50 dark:bg-slate-900/50 rounded-xl p-6 border border-slate-200 dark:border-slate-700 text-center shadow-inner">
                         <p className="text-base font-bold mb-2 text-slate-800 dark:text-white">{t.agentApproveReq}</p>
@@ -1731,6 +1832,8 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
                     </div>
                   </div>
                 </div>
+                  )}
+                </>
               )}
             </div>
           </div>
