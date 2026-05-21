@@ -56,18 +56,30 @@ const maskSensitiveLog = (text) => {
     { re: /\b([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b/g, tag: '[MASKED_IP]' },
     // 이메일
     { re: /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, tag: '[MASKED_EMAIL]' },
-    // 비밀번호 패턴 (password=xxx, passwd=xxx, pwd=xxx)
-    { re: /(password|passwd|pwd|secret|token|key|auth|credential)[\s=:'"]+\S+/gi, tag: '[MASKED_SECRET]' },
-    // JWT 토큰 (eyJ...)
+    // 비밀번호/시크릿 패턴
+    { re: /(password|passwd|pwd|secret|token|key|auth|credential|api_key|apikey)[\s=:'"]+\S+/gi, tag: '[MASKED_SECRET]' },
+    // JWT 토큰
     { re: /eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*/g, tag: '[MASKED_JWT]' },
-    // AWS 키 패턴
+    // AWS 키
     { re: /AKIA[0-9A-Z]{16}/g, tag: '[MASKED_AWS_KEY]' },
-    // 신용카드 번호 패턴 (16자리)
+    // 신용카드
     { re: /\b\d{4}[\s\-]\d{4}[\s\-]\d{4}[\s\-]\d{4}\b/g, tag: '[MASKED_CARD]' },
+    // ✅ 서버 호스트명 패턴 (예: web-server-01, db.prod.company.com)
+    { re: /\b(?:[a-z0-9][a-z0-9\-]{2,}\.){2,}[a-z]{2,}\b/gi, tag: '[MASKED_HOST]' },
+    // ✅ Linux 계정명 (예: user@hostname, root, ubuntu, admin in log context)
+    { re: /\b(user|username|login|account|uid|gid|owner)\s*[:=]\s*\S+/gi, tag: '[MASKED_ACCOUNT]' },
+    // ✅ SSH/sudo 관련 계정
+    { re: /(?:ssh|sudo|su)\s+(?:-[a-z]+\s+)*([a-z_][a-z0-9_\-]{2,})/g, tag: (m) => m.replace(/([a-z_][a-z0-9_\-]{2,})$/, '[MASKED_ACCOUNT]') },
+    // ✅ 파일 경로의 사용자 디렉토리
+    { re: /\/home\/([a-z_][a-z0-9_\-]+)/g, tag: '/home/[MASKED_USER]' },
+    // ✅ DB 접속 정보 (DSN 형태)
+    { re: /[a-z]+:\/\/([^:]+):([^@]+)@/g, tag: '[DB_USER]:[MASKED_PASS]@' },
   ];
 
   for (const rule of rules) {
-    const replaced = result.replace(rule.re, rule.tag);
+    const replaced = typeof rule.tag === 'function'
+      ? result.replace(rule.re, rule.tag)
+      : result.replace(rule.re, rule.tag);
     if (replaced !== result) { changed = true; result = replaced; }
   }
 
@@ -1076,17 +1088,25 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
     if(found){setTimeout(()=>{setMatchedSolution(found);setAnalyzing(false);},1000);return;}
     if(!apiKeys[llmProvider]){alert(t.unknownLogError);setAnalyzing(false);return;}
 
-    const systemPrompt=`당신은 클라우드/인프라 L3 장애 해결 에이전트입니다.
-아래 JSON 형식으로만 응답하세요. 다른 텍스트 금지.
-{"id":"TS-DYNAMIC-AI","title":"장애 제목","rootCause":"근본 원인","resolution":"단계별 조치","cliMock":"$ 로 시작하는 명령어 (백틱 금지)","insight":"Ansible Playbook ${TBQ}yaml...${TBQ} 형태로"}`;
+    // ✅ 언어별 시스템 프롬프트 분리
+    const systemPrompt = lang === 'ko'
+      ? `당신은 클라우드/인프라 L3 장애 해결 에이전트입니다.
+반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트 절대 금지. 반드시 한국어로 작성.
+{"id":"TS-DYNAMIC-AI","title":"장애 제목(한국어)","rootCause":"근본 원인(한국어)","resolution":"단계별 조치(한국어)","cliMock":"$ 로 시작하는 명령어(백틱 금지)","insight":"Ansible Playbook ${TBQ}yaml\n내용\n${TBQ} 형태로"}`
+      : `You are a cloud/infra L3 troubleshooting agent.
+Respond ONLY with the JSON below. No other text. Write ALL values in English.
+{"id":"TS-DYNAMIC-AI","title":"Issue title in English","rootCause":"Root cause in English","resolution":"Step-by-step resolution in English","cliMock":"Commands starting with $ (no backticks)","insight":"Ansible Playbook ${TBQ}yaml\ncontent\n${TBQ} format"}`;
 
-    // ✅ 민감정보 마스킹 — AI 전달 전 브라우저 단에서 처리
+    // ✅ 민감정보 마스킹 — AI 전달 전 + textarea에도 마스킹 반영
     const { masked: maskedLog, changed: wasChanged } = maskSensitiveLog(logInput);
-    if (wasChanged) setLogMaskedNotice(true);
+    if (wasChanged) {
+      setLogInput(maskedLog);  // ← textarea에도 마스킹된 값으로 표시
+      setLogMaskedNotice(true);
+    }
 
     try {
       const result=await fetchLLM({
-        messages:[{role:'user',content:`언어: ${lang==='ko'?'한국어':'English'}\n\nError Log:\n${maskedLog}`}],
+        messages:[{role:'user',content:`${lang==='ko'?'언어: 한국어':'Language: English'}\n\nError Log:\n${maskedLog}`}],
         systemPrompt,
         isJsonMode:true,
       });
@@ -1157,28 +1177,32 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
           <button onClick={triggerSimulation} disabled={isSimulating} className="w-full bg-red-100 hover:bg-red-200 dark:bg-red-500/10 dark:hover:bg-red-500/20 disabled:opacity-50 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/30 py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-sm"><BellRing className="w-3.5 h-3.5"/>{t.urgencyBtn}</button>
           <button onClick={()=>{setActiveView('agentic');setIsMobileMenuOpen(false);}} className={`w-full py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-sm ${activeView==='agentic'?'bg-indigo-600 text-white border border-indigo-500':'bg-white hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'}`}><Search className="w-3.5 h-3.5"/>{t.agenticBtn}</button>
 
-          {/* ✅ 모바일 유틸리티 바 — 액션 버튼 바로 아래, 스크롤 영역 위 */}
+          {/* ✅ 모바일 유틸리티 바 — 컬러 아이콘 통일 */}
           <div className="md:hidden flex items-center justify-around pt-1.5 pb-0.5 border-t border-slate-200 dark:border-slate-700/50 mt-1">
-            {[
-              {icon:isAudioMuted?'🔇':'🔊', label:lang==='ko'?'음성':'Sound', onClick:()=>{try{if(!isAudioMuted)window.speechSynthesis?.cancel();}catch{}setIsAudioMuted(!isAudioMuted);}},
-              {icon:theme==='dark'?'☀️':'🌙', label:lang==='ko'?'테마':'Theme', onClick:()=>setTheme(p=>p==='dark'?'light':'dark')},
-            ].map(({icon,label,onClick})=>(
-              <button key={label} onClick={onClick} className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
-                <span className="text-base leading-none">{icon}</span>
-                <span className="text-[9px] font-bold leading-none mt-1">{label}</span>
-              </button>
-            ))}
-            <button onClick={()=>setLang(p=>p==='ko'?'en':'ko')} className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
-              <Globe className="w-[18px] h-[18px] leading-none"/>
-              <span className="text-[9px] font-bold leading-none mt-1 uppercase">{lang}</span>
+            <button onClick={()=>{try{if(!isAudioMuted)window.speechSynthesis?.cancel();}catch{}setIsAudioMuted(!isAudioMuted);}}
+              className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+              <span className="text-base leading-none">{isAudioMuted?'🔇':'🔊'}</span>
+              <span className="text-[9px] font-bold leading-none mt-1 text-violet-500">{lang==='ko'?'음성':'Sound'}</span>
             </button>
-            <button onClick={()=>{handleClearChat();setIsMobileMenuOpen(false);}} className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
-              <Trash2 className="w-[18px] h-[18px] leading-none"/>
-              <span className="text-[9px] font-bold leading-none mt-1">{lang==='ko'?'초기화':'Clear'}</span>
+            <button onClick={()=>setTheme(p=>p==='dark'?'light':'dark')}
+              className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+              <span className="text-base leading-none">{theme==='dark'?'☀️':'🌙'}</span>
+              <span className="text-[9px] font-bold leading-none mt-1 text-amber-500">{lang==='ko'?'테마':'Theme'}</span>
             </button>
-            <button onClick={()=>setUserRole(p=>p==='ADMIN'?'USER':'ADMIN')} className={`flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${userRole==='ADMIN'?'text-emerald-500':'text-slate-500 dark:text-slate-400'}`}>
-              <User className="w-[18px] h-[18px] leading-none"/>
-              <span className="text-[9px] font-bold leading-none mt-1">User</span>
+            <button onClick={()=>setLang(p=>p==='ko'?'en':'ko')}
+              className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+              <Globe className="w-[18px] h-[18px] text-blue-500"/>
+              <span className="text-[9px] font-bold leading-none mt-1 text-blue-500 uppercase">{lang}</span>
+            </button>
+            <button onClick={()=>{handleClearChat();setIsMobileMenuOpen(false);}}
+              className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+              <Trash2 className="w-[18px] h-[18px] text-red-400"/>
+              <span className="text-[9px] font-bold leading-none mt-1 text-red-400">{lang==='ko'?'초기화':'Clear'}</span>
+            </button>
+            <button onClick={()=>setUserRole(p=>p==='ADMIN'?'USER':'ADMIN')}
+              className="flex flex-col items-center justify-center gap-0.5 w-14 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+              <User className={`w-[18px] h-[18px] ${userRole==='ADMIN'?'text-emerald-500':'text-slate-400'}`}/>
+              <span className={`text-[9px] font-bold leading-none mt-1 ${userRole==='ADMIN'?'text-emerald-500':'text-slate-400'}`}>User</span>
             </button>
           </div>
         </div>
