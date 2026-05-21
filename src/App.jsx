@@ -588,7 +588,7 @@ const TextStream = ({ text, animate, onDone, scrollRef }) => {
   return <div className="mb-3 leading-relaxed whitespace-pre-wrap text-slate-800 dark:text-slate-200">{renderFormattedText(d)}</div>;
 };
 
-const RcaCard = ({ text, animate, onDone, scrollRef }) => {
+const RcaCard = ({ text, animate, onDone, scrollRef, lang }) => {
   const [d, setD] = useState(animate ? '' : text);
   const fin = useRef(!animate);
   useEffect(() => {
@@ -597,10 +597,20 @@ const RcaCard = ({ text, animate, onDone, scrollRef }) => {
     const t = setInterval(() => { setD(text.slice(0,i)); scrollRef.current?.scrollIntoView({behavior:'auto',block:'end'}); i+=3; if(i>=text.length){setD(text);fin.current=true;clearInterval(t);if(onDone)onDone();} }, 10);
     return () => clearInterval(t);
   }, [animate, text, onDone, scrollRef]);
-  return <div className="bg-red-50 dark:bg-red-950/30 border-l-4 border-red-500 rounded-r-xl p-4 my-3 shadow-sm"><div className="flex items-center gap-2 mb-2 text-red-700 dark:text-red-400 font-bold text-xs uppercase tracking-wider"><AlertCircle className="w-3.5 h-3.5"/>Root Cause Analysis</div><div className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{renderFormattedText(d)}</div></div>;
+  // ✅ RCA 내부에도 코드 블록(터미널) 탐지
+  const innerBlocks = parseMessageBlocks(d);
+  const hasCode = innerBlocks.some(b => b.type === 'cli' || b.type === 'script');
+  return <div className="bg-red-50 dark:bg-red-950/30 border-l-4 border-red-500 rounded-r-xl p-4 my-3 shadow-sm">
+    <div className="flex items-center gap-2 mb-2 text-red-700 dark:text-red-400 font-bold text-xs uppercase tracking-wider"><AlertCircle className="w-3.5 h-3.5"/>Root Cause Analysis</div>
+    {hasCode
+      ? innerBlocks.map((b,i) => b.type==='cli' ? <CLIStream key={i} code={b.content} animate={false} lang={lang} scrollRef={scrollRef}/>
+          : b.type==='script' ? <ScriptStream key={i} code={b.content} lang={b.lang} animate={false} scrollRef={scrollRef}/>
+          : <div key={i} className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{renderFormattedText(b.content)}</div>)
+      : <div className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{renderFormattedText(d)}</div>}
+  </div>;
 };
 
-const ResCard = ({ text, animate, onDone, scrollRef }) => {
+const ResCard = ({ text, animate, onDone, scrollRef, lang }) => {
   const [d, setD] = useState(animate ? '' : text);
   const fin = useRef(!animate);
   useEffect(() => {
@@ -609,7 +619,17 @@ const ResCard = ({ text, animate, onDone, scrollRef }) => {
     const t = setInterval(() => { setD(text.slice(0,i)); scrollRef.current?.scrollIntoView({behavior:'auto',block:'end'}); i+=3; if(i>=text.length){setD(text);fin.current=true;clearInterval(t);if(onDone)onDone();} }, 10);
     return () => clearInterval(t);
   }, [animate, text, onDone, scrollRef]);
-  return <div className="bg-emerald-50 dark:bg-emerald-950/30 border-l-4 border-emerald-500 rounded-r-xl p-4 my-3 shadow-sm"><div className="flex items-center gap-2 mb-2 text-emerald-700 dark:text-emerald-400 font-bold text-xs uppercase tracking-wider"><CheckCircle className="w-3.5 h-3.5"/>Resolution</div><div className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{renderFormattedText(d)}</div></div>;
+  // ✅ RES 내부에도 코드 블록(터미널) 탐지
+  const innerBlocks = parseMessageBlocks(d);
+  const hasCode = innerBlocks.some(b => b.type === 'cli' || b.type === 'script');
+  return <div className="bg-emerald-50 dark:bg-emerald-950/30 border-l-4 border-emerald-500 rounded-r-xl p-4 my-3 shadow-sm">
+    <div className="flex items-center gap-2 mb-2 text-emerald-700 dark:text-emerald-400 font-bold text-xs uppercase tracking-wider"><CheckCircle className="w-3.5 h-3.5"/>Resolution</div>
+    {hasCode
+      ? innerBlocks.map((b,i) => b.type==='cli' ? <CLIStream key={i} code={b.content} animate={false} lang={lang} scrollRef={scrollRef}/>
+          : b.type==='script' ? <ScriptStream key={i} code={b.content} lang={b.lang} animate={false} scrollRef={scrollRef}/>
+          : <div key={i} className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{renderFormattedText(b.content)}</div>)
+      : <div className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{renderFormattedText(d)}</div>}
+  </div>;
 };
 
 const CLIStream = ({ code, animate, onDone, scrollRef, lang }) => {
@@ -713,8 +733,8 @@ const SequenceRenderer = ({ msgId, blocks, isNew, lang, scrollRef, onComplete })
     const a = isNew && i === idx;
     const next = () => setIdx(p => p+1);
     if (b.type==='text') return <TextStream key={i} text={b.content} animate={a} onDone={next} scrollRef={scrollRef}/>;
-    if (b.type==='rca') return <RcaCard key={i} text={b.content} animate={a} onDone={next} scrollRef={scrollRef}/>;
-    if (b.type==='res') return <ResCard key={i} text={b.content} animate={a} onDone={next} scrollRef={scrollRef}/>;
+    if (b.type==='rca') return <RcaCard key={i} text={b.content} animate={a} onDone={next} scrollRef={scrollRef} lang={lang}/>;
+    if (b.type==='res') return <ResCard key={i} text={b.content} animate={a} onDone={next} scrollRef={scrollRef} lang={lang}/>;
     if (b.type==='cli') return <CLIStream key={i} code={b.content} animate={a} onDone={next} scrollRef={scrollRef} lang={lang}/>;
     if (b.type==='script') return <ScriptStream key={i} code={b.content} lang={b.lang} animate={a} onDone={next} scrollRef={scrollRef}/>;
     return null;
@@ -772,20 +792,21 @@ export default function App() {
   const [executionStatus, setExecutionStatus] = useState('idle');
 
   // ✅ lang 전환 시 KB 내장 항목 업데이트
+  // ✅ lang 전환 시 matchedSolution 업데이트
   useEffect(() => {
     setMatchedSolution(prev => {
       if (!prev || !prev.id) return prev;
-      // KB 내장 항목: kbData[lang]에서 재조회
+      // KB 내장 항목: kbData[lang]에서 해당 언어 버전 추가 (bilingual 구조 유지)
       const kbItem = kbData[lang].find(item => item.id === prev.id);
-      if (kbItem) return { ...prev, [lang]: kbItem };
-      return prev; // AI 생성 항목: fetchLLM 선언 후 별도 useEffect에서 처리
+      if (kbItem) {
+        // { id, ko:{...}, en:{...} } 구조 유지하면서 현재 언어 업데이트
+        return { ...prev, [lang]: kbItem };
+      }
+      // AI 생성 항목: 구조 그대로 유지 (translateSolution이 별도 처리)
+      return prev;
     });
   }, [lang]);
 
-  // matchedSolution 현재 언어 데이터 (렌더링용 — fetchLLM 선언 전에도 계산 가능)
-  const currentSol = matchedSolution
-    ? (matchedSolution[lang] || matchedSolution[lang === 'ko' ? 'en' : 'ko'] || null)
-    : null;
   const [isAdmin, setIsAdmin] = useState(false);
   const [userRole, setUserRole] = useState('USER');
 
@@ -830,13 +851,6 @@ export default function App() {
   const [isApiKeyVisible, setIsApiKeyVisible] = useState(false);
 
   const t = dict[lang];
-
-  useEffect(() => {
-    setMatchedSolution(prev => {
-      if (!prev) return null;
-      return kbData[lang].find(item => item.id === prev.id) || prev;
-    });
-  }, [lang]);
 
   useEffect(() => {
     if (theme === 'dark') document.documentElement.classList.add('dark');
@@ -1055,18 +1069,27 @@ ${JSON.stringify({ title: srcData.title, rootCause: srcData.rootCause, resolutio
 
   const translateMessage = async (text, targetLang, msgId) => {
     if (!apiKeys[llmProvider] || !text?.trim()) return;
+    // ✅ 번역 중 표시: 빈 문자열 마커로 로딩 상태 표시
+    setMessages(prev=>prev.map(m=>m.id===msgId
+      ? {...m, content:{...m.content, [`${targetLang}_translating`]: true}}
+      : m));
     try {
       const res = await fetchLLM({
         messages:[{role:'user',content:targetLang==='ko'
-          ? `다음 텍스트를 한국어로만 번역하세요. IT 기술 용어(명령어, 파일명, 에러코드 등)는 영어 그대로 유지. 번역문만 출력하고 설명 금지.\n\n${text}`
-          : `Translate the following to English only. Keep IT technical terms, commands, filenames, error codes as-is. Output translation only, no explanation.\n\n${text}`
+          ? `아래 텍스트 전체를 한국어로만 번역하세요.\n규칙:\n- 반드시 한국어로만 출력\n- CLI 명령어, 파일명, 에러코드, 고유명사는 영어 그대로\n- 번역문만 출력, 설명/서론 절대 금지\n\n${text}`
+          : `Translate ALL of the text below to English ONLY.\nRules:\n- Output ONLY in English, zero Korean characters allowed\n- Keep CLI commands, filenames, error codes, proper nouns unchanged\n- Output translation only, no explanation or preamble\n\n${text}`
         }],
         systemPrompt: targetLang==='ko'
-          ? '당신은 IT 전문 번역가입니다. 반드시 한국어로만 번역하세요. 영어로 답하지 마세요.'
-          : 'You are an IT professional translator. Translate to English ONLY. Do NOT respond in Korean.',
+          ? '당신은 IT 전문 번역가. 입력된 텍스트 전체를 한국어로만 번역. 한국어 이외 출력 절대 금지.'
+          : 'You are an IT professional translator. Translate ALL input to English. Zero Korean output allowed. English ONLY.',
       });
       if (res.text) {
-        setMessages(prev=>prev.map(m=>m.id===msgId?{...m,content:{...m.content,[targetLang]:res.text.trim()}}:m));
+        setMessages(prev=>prev.map(m=>{
+          if(m.id!==msgId) return m;
+          const updated={...m.content,[targetLang]:res.text.trim()};
+          delete updated[`${targetLang}_translating`];
+          return {...m,content:updated};
+        }));
         if (res.usage.total>0) {
           setTokens(prev=>({...prev,total:prev.total+res.usage.total,
             transKo:targetLang==='ko'?prev.transKo+res.usage.total:prev.transKo,
@@ -1075,22 +1098,34 @@ ${JSON.stringify({ title: srcData.title, rootCause: srcData.rootCause, resolutio
           updateTokenHistory(res.usage.total);
         }
       }
-    }catch{}
+    }catch{
+      // 번역 실패 시 translating 마커 제거 (폴백 표시)
+      setMessages(prev=>prev.map(m=>{
+        if(m.id!==msgId) return m;
+        const updated={...m.content};
+        delete updated[`${targetLang}_translating`];
+        return {...m,content:updated};
+      }));
+    }
   };
 
   // ✅ 언어 전환 시: 아직 번역이 없는 CUSTOM_CHAT 메시지를 일괄 번역 요청
+  // ✅ lang 전환 시 미번역 채팅 메시지 자동 번역
+  // deps에 isLoading 추가: 응답 완료(isLoading: true→false) 시에도 실행됨
+  // → 응답 생성 중 lang 전환 후 응답 완료되면 자동 번역 트리거
   useEffect(() => {
     if (!apiKeys[llmProvider]) return;
+    if (isLoading) return; // 응답 생성 중엔 대기
     const untranslated = messages.filter(m =>
       m.type === 'CUSTOM_CHAT' && m.content && !m.content[lang]
     );
-    untranslated.slice(0, 3).forEach(m => { // 한 번에 최대 3개만 (토큰 절약)
+    untranslated.slice(0, 3).forEach(m => { // 한 번에 최대 3개 (토큰 절약)
       const srcLang = m.originalLang || (lang === 'ko' ? 'en' : 'ko');
       const srcText = m.content[srcLang];
       if (srcText) translateMessage(srcText, lang, m.id);
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lang]);
+  }, [lang, isLoading]); // isLoading deps 추가로 응답 완료 시점 포착
 
   const handleCategoryClick = (catName) => {
     wakeUpSpeechEngine();
@@ -1142,7 +1177,7 @@ ${JSON.stringify({ title: srcData.title, rootCause: srcData.rootCause, resolutio
 - MATCHED_KB_ID 태그 출력 금지
 - <RCA>근본 원인 및 원인 분석</RCA> 태그로 원인 설명 (필수)
 - <RES>단계별 해결 방법</RES> 태그로 조치 방법 설명 (필수)
-- 스크립트는 \`\`\`bash ... \`\`\` 코드 블록 사용
+- 스크립트/명령어는 반드시 \`\`\`bash ... \`\`\` 코드 블록에 포함 (한국어 답변에서도 필수!)
 - "버튼을 클릭하세요" 안내 금지
 
 [Knowledge Base]:
@@ -1186,6 +1221,9 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
       }
       const aid=Date.now()+'-a';
       setMessages(prev=>[...prev,{id:aid,role:'assistant',type:'CUSTOM_CHAT',content:{[lang]:reply},originalLang:lang,isNew:true}]);
+      // ✅ targetLang(반대 언어)으로 미리 번역 → 양쪽 언어 확보
+      // 응답 완료 후 isLoading=false가 되면 useEffect([lang, isLoading])이 재실행
+      // → 현재 lang 기준으로 미번역 메시지 추가 번역
       translateMessage(reply,targetLang,aid);
       speakText(reply);
       setActiveCLIAction(matchedId||null);
@@ -1263,7 +1301,12 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
   const handleClearChat=()=>{setMessages([{id:Date.now()+'-init',role:'assistant',type:'INIT',isNew:false}]);setActiveCLIAction(null);setLogInput('');setMatchedSolution(null);setExecutionStatus('idle');setLogMaskedNotice(false);try{window.speechSynthesis?.cancel();}catch{}};
 
   const getDynamicContent=(msg,l)=>{
-    if(msg.type==='CUSTOM_CHAT') return msg.content[l]||msg.content[msg.originalLang]||'';
+    if(msg.type==='CUSTOM_CHAT') {
+      // ✅ 번역 완료된 버전 우선 표시
+      if(msg.content[l]) return msg.content[l];
+      // 번역 중이면 원본 언어 폴백 표시 (마커만 제거)
+      return msg.content[msg.originalLang]||'';
+    }
     if(msg.type==='INIT') return dict[l].initMsg;
     if(msg.type==='CATEGORY_PROMPT'){const lc=dict[l].categories[msg.category]||msg.category;return `[${lc}] ${l==='ko'?'관련 장애 원인과 해결 방법':'RCA and resolution for this category.'}`;}
     const kb=kbData[l].find(c=>c.id===msg.caseId);if(!kb) return '';
@@ -1398,6 +1441,12 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
   const currentModel = selectedModels[llmProvider] || DEFAULT_MODELS[llmProvider] || '';
   const currentCfg = PROVIDER_CONFIG[llmProvider] || PROVIDER_CONFIG['gemini'];
   const currentModelInfo = MODEL_OPTIONS[llmProvider]?.find(m => m.id === currentModel) || null;
+
+  // ✅ matchedSolution 현재 언어 데이터 — lang 전환 시 자동 반영
+  // 폴백 순서: 현재 언어 → 다른 언어(번역 중) → null(로딩 표시)
+  const currentSol = matchedSolution
+    ? (matchedSolution[lang] || matchedSolution[lang === 'ko' ? 'en' : 'ko'] || null)
+    : null;
   // ✅ badge/costNote 언어별 추출 헬퍼
   const modelBadge = (m) => typeof m?.badge === 'object' ? (m.badge[lang]||m.badge.ko) : (m?.badge||'');
   const modelCostNote = (m) => typeof m?.costNote === 'object' ? (m.costNote[lang]||m.costNote.ko) : (m?.costNote||'');
@@ -1768,6 +1817,7 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
               <div className="max-w-4xl mx-auto space-y-6 pb-4">
                 {messages.map(msg=>{
                   const isUser=msg.role==='user',isSys=msg.role==='system';
+                  const isTranslating = msg.type==='CUSTOM_CHAT' && msg.content?.[`${lang}_translating`] && !msg.content?.[lang];
                   const content=getDynamicContent(msg,lang);
                   const blocks=parseMessageBlocks(content);
                   return (
@@ -1776,7 +1826,9 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
                         <div className={`flex items-center gap-2 mb-3 border-b pb-2 ${isUser?'opacity-80 border-indigo-300 dark:border-white/20':'opacity-60 border-slate-300 dark:border-slate-600'}`}>
                           {isUser?<Smartphone className="w-4 h-4"/>:isSys?<ShieldAlert className="w-4 h-4 text-red-500"/>:<Activity className="w-4 h-4 text-indigo-600 dark:text-indigo-400"/>}
                           <span className="text-xs font-bold uppercase tracking-wider">{isUser?t.you:isSys?t.sysAnal:t.agent}</span>
-                          {!isUser&&!isSys&&currentKey&&<span className={`ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 ${providerText[llmProvider]}`}>{currentCfg.emoji} {currentModelInfo?.label.split(' ').slice(-2).join(' ')||currentModel}</span>}
+                          {/* ✅ 번역 중 표시 */}
+                          {isTranslating && <span className="ml-auto text-[9px] text-indigo-400 flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin"/>{lang==='ko'?'번역 중':'Translating'}</span>}
+                          {!isTranslating&&!isUser&&!isSys&&currentKey&&<span className={`ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 ${providerText[llmProvider]}`}>{currentCfg.emoji} {currentModelInfo?.label.split(' ').slice(-2).join(' ')||currentModel}</span>}
                         </div>
                         <div className="text-sm break-words font-medium">
                           <SequenceRenderer msgId={msg.id} blocks={blocks} isNew={msg.isNew} lang={lang} scrollRef={messagesEndRef} onComplete={markMessageAsOld}/>
@@ -1885,11 +1937,19 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
               </div>
               {matchedSolution&&(
                 <>
-                  {/* ✅ 번역 중 표시 — 다른 언어에서 분석 후 전환 시 */}
-                  {!currentSol && (
+                  {/* ✅ 번역 중 표시 — AI 생성 항목이 번역 중일 때만 표시
+                      KB 항목은 이미 양쪽 언어 데이터 있으므로 즉시 전환 */}
+                  {!currentSol && matchedSolution.id?.startsWith('TS-DYNAMIC') && (
                     <div className="flex items-center justify-center gap-3 p-6 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
                       <Loader2 className="w-5 h-5 animate-spin text-indigo-500"/>
                       <span className="text-sm font-bold text-slate-500">{lang==='ko'?'번역 중...':'Translating...'}</span>
+                    </div>
+                  )}
+                  {/* currentSol이 없고 KB 항목이면 다른 언어 폴백으로 표시 */}
+                  {!currentSol && !matchedSolution.id?.startsWith('TS-DYNAMIC') && (
+                    <div className="flex items-center justify-center gap-3 p-6 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
+                      <Loader2 className="w-5 h-5 animate-spin text-indigo-500"/>
+                      <span className="text-sm font-bold text-slate-500">{lang==='ko'?'로드 중...':'Loading...'}</span>
                     </div>
                   )}
                   {currentSol&&(
