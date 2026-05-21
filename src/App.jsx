@@ -368,36 +368,65 @@ const sanitizeErrorMsg = (msg) =>
 //   2. 로컬 KB + JSON KB를 합쳐 검색 (동적 확장)
 //   3. 관리자 페이지에서 JSON 내보내기 → GitHub 커밋 → 영구 보관
 // ════════════════════════════════════════════════════════════════════════════
-const KB_LOCAL_KEY = 'kb_local_v1';
+// ✅ KB 스테이징 시스템 (Draft → Review → Approved → Export)
+//
+// 현업 패턴 (Confluence/Guru/Notion 방식):
+//   1. AI 분석 완료 → staged 상태로 자동 저장
+//   2. 사용자가 각 항목 검토 (수정/승인/반려)
+//   3. approved 항목만 JSON 다운로드 or 자동 커밋
+//   4. 반려(rejected)는 히스토리 보존 (삭제 아님)
+// ════════════════════════════════════════════════════════════════════════════
+const KB_STAGING_KEY = 'kb_staging_v2'; // 새 키 (기존 kb_local_v1과 분리)
+const KB_MAX_ENTRIES = 100;
 
-const getLocalKB = (lang) => {
+// 스테이징 항목 구조:
+// { id, lang, status: 'staged'|'approved'|'rejected', entry: {...KB데이터}, savedAt, reviewedAt }
+
+const getStaging = () => {
   try {
-    const raw = localStorage.getItem(KB_LOCAL_KEY);
-    if (!raw) return [];
-    const all = JSON.parse(raw);
-    return (all[lang] || []);
+    const raw = localStorage.getItem(KB_STAGING_KEY);
+    return raw ? JSON.parse(raw) : [];
   } catch { return []; }
 };
 
-const saveLocalKBEntry = (entry, lang) => {
+const saveToStaging = (entry, lang) => {
   try {
-    const raw = localStorage.getItem(KB_LOCAL_KEY);
-    const all = raw ? JSON.parse(raw) : { ko: [], en: [] };
-    const existing = all[lang] || [];
-    // 중복 방지: id 기준
-    if (existing.find(e => e.id === entry.id)) return false;
-    all[lang] = [entry, ...existing].slice(0, 50); // 최대 50개
-    localStorage.setItem(KB_LOCAL_KEY, JSON.stringify(all));
+    const all = getStaging();
+    if (all.find(e => e.entry?.id === entry.id && e.lang === lang)) return false;
+    const item = {
+      stagingId: `stg-${Date.now()}-${Math.random().toString(36).slice(2,6)}`,
+      lang,
+      status: 'staged',
+      entry,
+      savedAt: new Date().toISOString(),
+      reviewedAt: null,
+    };
+    const updated = [item, ...all].slice(0, KB_MAX_ENTRIES);
+    localStorage.setItem(KB_STAGING_KEY, JSON.stringify(updated));
     return true;
   } catch { return false; }
 };
 
-const exportLocalKB = (lang) => {
+const updateStagingStatus = (stagingId, status) => {
   try {
-    const raw = localStorage.getItem(KB_LOCAL_KEY);
-    if (!raw) return [];
-    return JSON.parse(raw)[lang] || [];
-  } catch { return []; }
+    const all = getStaging();
+    const updated = all.map(item =>
+      item.stagingId === stagingId
+        ? { ...item, status, reviewedAt: new Date().toISOString() }
+        : item
+    );
+    localStorage.setItem(KB_STAGING_KEY, JSON.stringify(updated));
+    return updated;
+  } catch { return getStaging(); }
+};
+
+// 기존 코드 호환성 유지 (saveLocalKBEntry → saveToStaging 래퍼)
+const KB_LOCAL_KEY = 'kb_local_v1';
+const saveLocalKBEntry = (entry, lang) => saveToStaging(entry, lang);
+const exportLocalKB = (lang) => {
+  return getStaging()
+    .filter(item => item.lang === lang && item.status === 'approved')
+    .map(item => item.entry);
 };
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -424,7 +453,7 @@ const dict = {
     cliContent: "복구 파이프라인 시작\n\n" + TBQ + "bash\n{cliMock}\n" + TBQ + "\n\n{insight}",
     cacheHit: "Last: 0 토큰 (Cache Hit)", apiHit: "Last: {tokens} 토큰 (API 호출)",
     dailyTrend: "일별 추이", monthlyTrend: "월별 추이", dailyBtn: "일별", monthlyBtn: "월별",
-    categories: { "OS / GUI":"OS 장애","Cloud / Network":"네트워크 장애","Storage / Middleware":"스토리지 장애","Cloud / Kubernetes":"K8s 장애","Cloud / IaC":"IaC 장애","Database / HA":"DB 장애","Database / Disaster Recovery":"DB 장애","DevOps / Tooling":"DevOps 장애","Middleware / Web-WAS":"웹/미들웨어" },
+    categories: { "OS / GUI":"OS 장애","Cloud / Network":"네트워크 장애","Storage / Middleware":"스토리지 장애","Cloud / Kubernetes":"K8s 장애","Cloud / IaC":"IaC 장애","Database / HA":"DB 장애","Database / Disaster Recovery":"DB 장애","DevOps / Tooling":"DevOps 장애","Middleware / Web-WAS":"웹/미들웨어","API / Gateway":"API 장애" },
     apiSettingTitle: "LLM 설정 (BYOK)",
     modelLabel: "모델 선택",
     saveBtn: "저장", apiKeyLinked: "연동 완료", resetBtn: "재설정",
@@ -478,7 +507,7 @@ const dict = {
     cliContent: "Initiating recovery pipeline\n\n" + TBQ + "bash\n{cliMock}\n" + TBQ + "\n\n{insight}",
     cacheHit: "Last: 0 Tokens (Cache Hit)", apiHit: "Last: {tokens} Tokens (API Call)",
     dailyTrend: "Daily Trend", monthlyTrend: "Monthly Trend", dailyBtn: "Daily", monthlyBtn: "Monthly",
-    categories: { "OS / GUI":"OS Issue","Cloud / Network":"Network Issue","Storage / Middleware":"Storage Issue","Cloud / Kubernetes":"K8s Issue","Cloud / IaC":"IaC Issue","Database / HA":"DB Issue","Database / Disaster Recovery":"DB Issue","DevOps / Tooling":"DevOps Issue","Middleware / Web-WAS":"Web/Middleware" },
+    categories: { "OS / GUI":"OS Issue","Cloud / Network":"Network Issue","Storage / Middleware":"Storage Issue","Cloud / Kubernetes":"K8s Issue","Cloud / IaC":"IaC Issue","Database / HA":"DB Issue","Database / Disaster Recovery":"DB Issue","DevOps / Tooling":"DevOps Issue","Middleware / Web-WAS":"Web/Middleware","API / Gateway":"API Issue" },
     apiSettingTitle: "LLM Settings (BYOK)",
     modelLabel: "Select Version",
     saveBtn: "Save", apiKeyLinked: "Linked", resetBtn: "Reset",
@@ -779,7 +808,8 @@ export default function App() {
   }, []);
 
   // ✅ 로컬 KB 확장 데이터 (localStorage에서 불러오기)
-  const [localKbEntries, setLocalKbEntries] = useState({ ko: [], en: [] });
+  // ✅ KB 스테이징 상태 관리
+  const [stagingEntries, setStagingEntries] = useState(() => getStaging());
   useEffect(() => {
     setLocalKbEntries({ ko: getLocalKB('ko'), en: getLocalKB('en') });
   }, []);
@@ -1102,10 +1132,11 @@ ${JSON.stringify({ title: srcData.title, rootCause: srcData.rootCause, resolutio
 - 코드 블록 출력 금지
 - 마지막에 "상세 로그는 **[${t.cliRun}]** 버튼을 클릭하세요." 안내
 
-[상황 B: 새로운 장애/일반 질문]
+[상황 B: 새로운 장애/기술 질문 — 반드시 아래 구조 사용]
 - MATCHED_KB_ID 태그 출력 금지
-- <RCA>, <RES> 태그로 설명
-- 스크립트는 코드 블록 사용
+- <RCA>근본 원인 및 원인 분석</RCA> 태그로 원인 설명 (필수)
+- <RES>단계별 해결 방법</RES> 태그로 조치 방법 설명 (필수)
+- 스크립트는 \`\`\`bash ... \`\`\` 코드 블록 사용
 - "버튼을 클릭하세요" 안내 금지
 
 [Knowledge Base]:
@@ -1121,10 +1152,11 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
 - No code blocks
 - End with "Click **[${t.cliRun}]** for detailed recovery."
 
-[Case B: New issue / general question]
+[Case B: New issue / technical question — MUST use structure below]
 - No MATCHED_KB_ID tag
-- Use <RCA>, <RES> tags
-- Use code blocks for scripts
+- <RCA>Root cause and analysis</RCA> tag REQUIRED to explain cause
+- <RES>Step-by-step resolution</RES> tag REQUIRED to explain solution
+- Use \`\`\`bash ... \`\`\` code blocks for scripts
 - No button click guidance
 
 [Knowledge Base]:
@@ -1151,6 +1183,48 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
       translateMessage(reply,targetLang,aid);
       speakText(reply);
       setActiveCLIAction(matchedId||null);
+
+      // ✅ KB 미매칭 + RCA/RES 태그가 있는 응답 → KB 스테이징 자동 저장
+      if (!matchedId) {
+        const rcaMatch = reply.match(/<RCA>([\s\S]*?)<\/RCA>/i);
+        const resMatch = reply.match(/<RES>([\s\S]*?)<\/RES>/i);
+        // RCA 또는 RES 태그가 있어야 KB로 가치있는 응답으로 판단
+        if (rcaMatch || resMatch) {
+          // 코드 블록 추출 (cliMock용)
+          const codeBlocks = [...reply.matchAll(/```(?:bash|sh|shell)?\n?([\s\S]*?)```/g)]
+            .map(m => m[1].trim())
+            .filter(Boolean)
+            .join('\n');
+          // 제목 추출: 첫 번째 ** 볼드 ** 텍스트 또는 질문 첫 줄
+          const boldMatch = reply.match(/\*\*(.{5,60}?)\*\*/);
+          const title = boldMatch ? boldMatch[1] : userText.slice(0,60).replace(/\n.*/,'');
+
+          const chatKBEntry = {
+            id: `TS-CHAT-${Date.now()}`,
+            category: 'AI Chat',
+            title: title,
+            rootCause: (rcaMatch?.[1]||'').replace(/<[^>]+>/g,'').trim() || `${lang==='ko'?'채팅 분석':'Chat Analysis'}: ${userText.slice(0,100)}`,
+            resolution: (resMatch?.[1]||'').replace(/<[^>]+>/g,'').trim() || `${lang==='ko'?'AI 답변 참조':'See AI response'}`,
+            cliMock: codeBlocks || `# ${lang==='ko'?'채팅을 통해 분석된 이슈':'Issue analyzed via chat'}\n# ${title}`,
+            insight: reply.replace(/<RCA>[\s\S]*?<\/RCA>/g,'').replace(/<RES>[\s\S]*?<\/RES>/g,'').trim().slice(0,500) || '',
+            _source: 'chat',
+            _question: userText.slice(0, 200),
+            _savedAt: new Date().toISOString(),
+          };
+          const saved = saveToStaging(chatKBEntry, lang);
+          if (saved) {
+            setStagingEntries(getStaging());
+            // 미니 토스트로 조용히 알림 (방해 최소화)
+            setToasts(prev => [...prev, {
+              id: Date.now()+'-kbsave',
+              msg: lang==='ko' ? '💡 AI KB 스테이징에 자동 저장됨' : '💡 Auto-saved to AI KB staging',
+              icon: '💡',
+              color: 'bg-indigo-50 dark:bg-indigo-900/30 border-indigo-200 dark:border-indigo-500/30',
+            }]);
+            setTimeout(()=>setToasts(prev=>prev.filter(t=>!t.id.endsWith('-kbsave'))), 4000);
+          }
+        }
+      }
     }catch(err){
       const eid=Date.now()+'-e';
       setMessages(prev=>[...prev,{id:eid,role:'assistant',type:'CUSTOM_CHAT',content:{[lang]:`⚠️ Error: ${sanitizeErrorMsg(err.message)}`},originalLang:lang,isNew:false}]);
@@ -1203,13 +1277,34 @@ ${kbData[lang].map(m=>`ID: ${m.id}\nTitle: ${m.title}\nRoot Cause: ${m.rootCause
     if (!logInput?.trim()) return;
     setAnalyzing(true); setMatchedSolution(null); setExecutionStatus('idle');
     const ll = logInput.toLowerCase();
-    let found=null;
-    if(ll.includes('vsftpd')||ll.includes('500 oops')) found=kbData[lang][1];
-    else if(ll.includes('space')||ll.includes('tomcat')) found=kbData[lang][2];
-    else if(ll.includes('x509')||ll.includes('connection refused')) found=kbData[lang][3];
-    else if(ll.includes('terraform')||ll.includes('ncloud')) found=kbData[lang][4];
-    else if(ll.includes('mariadb')||ll.includes('binlog')) found=kbData[lang][5];
-    else if(ll.includes('xrdp')||ll.includes('polkit')) found=kbData[lang][0];
+    // ✅ KB 매칭: id 기반으로 찾아 순서 변경에 강건하게
+    const findKB = (id) => kbData[lang].find(item => item.id === id) || null;
+    let found = null;
+    if(ll.includes('xrdp')||ll.includes('polkit')||ll.includes('blackscreen')||ll.includes('gnome session'))
+      found = findKB('TS-LINUX-001');
+    else if(ll.includes('vsftpd')||ll.includes('500 oops')||ll.includes('passive mode')||ll.includes('ftp'))
+      found = findKB('TS-UBUNTU-002');
+    else if(ll.includes('catalina')||ll.includes('tomcat')||ll.includes('no space left')||ll.includes('ghost file'))
+      found = findKB('TS-TOMCAT-003');
+    else if(ll.includes('x509')||ll.includes('kubespray')||ll.includes('kubeadm')||ll.includes('apiserver'))
+      found = findKB('TS-K8S-004');
+    else if(ll.includes('terraform')||ll.includes('ncloud')||ll.includes('invalidserverimageproductcode'))
+      found = findKB('TS-NCP-005');
+    else if(ll.includes('binlog')||ll.includes('thread_concurrency')||ll.includes('mysql_install_db'))
+      found = findKB('TS-DB-006');
+    else if(ll.includes('server-id')||ll.includes('errno: 1593')||ll.includes('mha')||ll.includes('slave'))
+      found = findKB('TS-DB-007');
+    else if(ll.includes('skip-grant')||ll.includes('usepam')||ll.includes('innodb')||ll.includes('tablespace'))
+      found = findKB('TS-DB-008');
+    else if(ll.includes('vscode')||ll.includes('remote-ssh')||ll.includes('icacls')||ll.includes('permission denied (publickey)'))
+      found = findKB('TS-IDE-009');
+    else if(ll.includes('ajp')||ll.includes('ghostcat')||ll.includes('mod_jk')||ll.includes('secretrequired'))
+      found = findKB('TS-WEB-010');
+    // ✅ API / Gateway 신규 KB 매칭
+    else if(ll.includes('enotfound')||ll.includes('getaddrinfo')||ll.includes('base_url')||ll.includes('uri malformed')||ll.includes('dns'))
+      found = findKB('TS-API-011');
+    else if(ll.includes('401')||ll.includes('unauthorized')||ll.includes('bearer')||ll.includes('jwt')||ll.includes('proxy_set_header')||ll.includes('authorization header'))
+      found = findKB('TS-API-012');
     if(found){
       // KB 내장 항목: 양쪽 언어 모두 로드
       const otherLang = lang === 'ko' ? 'en' : 'ko';
@@ -1262,7 +1357,7 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
         const clean=result.text.replace(/```json|```/g,'').trim();
         const parsed = JSON.parse(clean);
 
-        // ✅ KB 자동 확장: AI 분석 결과를 로컬 KB에 자동 저장
+        // ✅ KB 스테이징: AI 분석 결과를 staged 상태로 저장
         const newEntry = {
           ...parsed,
           id: `TS-LOCAL-${Date.now()}`,
@@ -1270,13 +1365,8 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
           _savedAt: new Date().toISOString(),
           _source: 'ai-agent',
         };
-        const saved = saveLocalKBEntry(newEntry, lang);
-        if (saved) {
-          setLocalKbEntries(prev => ({
-            ...prev,
-            [lang]: [newEntry, ...(prev[lang]||[])].slice(0,50),
-          }));
-        }
+        const saved = saveToStaging(newEntry, lang);
+        if (saved) setStagingEntries(getStaging());
 
         // ✅ AI 생성 솔루션의 cliMock도 시각적 마스킹 처리
         if (parsed.cliMock) {
@@ -1297,8 +1387,9 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
   const handleDownloadAnsible=useCallback((sol)=>{if(!sol?.insight)return;let c='# Parsing failed.';if(sol.insight.includes(TBQ+'yaml')){const p=sol.insight.split(TBQ+'yaml');if(p.length>1)c=p[1].split(TBQ)[0].trim();}downloadFile(`fix_${sol.id}.yml`,c);},[downloadFile]);
   const handleDownloadShell=useCallback((sol)=>{if(!sol)return;let c='#!/bin/bash\n\n';if(sol.insight?.includes(TBQ+'bash')){const p=sol.insight.split(TBQ+'bash');if(p.length>1){c+=p[1].split(TBQ)[0].trim();downloadFile(`fix_${sol.id}.sh`,c);return;}}sol.cliMock?.split('\n').forEach(l=>{if(l?.trim().startsWith('$'))c+=l.replace(/^\$\s*/,'')+'\n';});downloadFile(`fix_${sol.id}.sh`,c.trim());},[downloadFile]);
 
-  // UI 헬퍼
-  const currentCfg = PROVIDER_CONFIG[llmProvider];
+  // ✅ KB 스테이징 상태: staged(임시) / approved(승인) / rejected(반려)
+  const [kbApplyModal, setKbApplyModal] = useState(false); // 적용 확인 모달
+  const [kbStagingView, setKbStagingView] = useState(false); // 스테이징 목록 모달
   const currentKey = apiKeys[llmProvider];
   const currentModel = selectedModels[llmProvider];
   const currentModelInfo = MODEL_OPTIONS[llmProvider]?.find(m=>m.id===currentModel);
@@ -1379,12 +1470,13 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
           <div className="bg-slate-50 dark:bg-[#0B1120] rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-inner">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-[10px] text-slate-500 uppercase tracking-widest flex items-center gap-1.5 font-bold"><BarChart3 className="w-3.5 h-3.5"/>{t.statsTitle}</h3>
-              {localKbEntries[lang]?.length > 0 && (
-                <button onClick={()=>{
-                  const data = exportLocalKB(lang);
-                  downloadFile(`kb_local_${lang}_${new Date().toISOString().split('T')[0]}.json`, JSON.stringify(data, null, 2));
-                }} className="text-[9px] font-bold text-indigo-500 hover:text-indigo-400 flex items-center gap-0.5 border border-indigo-500/30 px-1.5 py-0.5 rounded-md">
-                  <FileCode className="w-2.5 h-2.5"/>JSON
+              {stagingEntries.filter(e=>e.lang===lang&&e.status==='staged').length > 0 && (
+                <button onClick={()=>setKbStagingView(true)}
+                  className="flex items-center gap-1 text-[9px] font-bold text-indigo-500 hover:text-indigo-400 border border-indigo-500/40 px-1.5 py-0.5 rounded-md transition-colors">
+                  <Zap className="w-2.5 h-2.5"/>
+                  {lang==='ko'
+                    ? `AI KB +${stagingEntries.filter(e=>e.lang===lang&&e.status==='staged').length}건`
+                    : `AI KB +${stagingEntries.filter(e=>e.lang===lang&&e.status==='staged').length}`}
                 </button>
               )}
             </div>
@@ -1397,20 +1489,18 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
                 </div>
               ))}
             </div>
-            {/* 로컬 KB 확장 현황 */}
-            {localKbEntries[lang]?.length > 0 && (
+            {/* 승인된 KB 현황 + 적용 버튼 */}
+            {stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length > 0 && (
               <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                <span className="text-[9px] text-indigo-500 font-bold flex items-center gap-1">
-                  <Zap className="w-2.5 h-2.5"/>
-                  {lang==='ko'?`AI 학습 KB +${localKbEntries[lang].length}건`:`AI KB +${localKbEntries[lang].length} cases`}
+                <span className="text-[9px] text-emerald-500 font-bold flex items-center gap-1">
+                  <CheckCircle className="w-2.5 h-2.5"/>
+                  {lang==='ko'
+                    ? `승인 ${stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length}건 대기`
+                    : `${stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length} approved`}
                 </span>
-                <button onClick={()=>{
-                  if(window.confirm(lang==='ko'?'로컬 AI KB를 초기화합니까?':'Clear local AI KB?')){
-                    localStorage.removeItem(KB_LOCAL_KEY);
-                    setLocalKbEntries({ko:[],en:[]});
-                  }
-                }} className="text-[9px] text-slate-400 hover:text-red-400 transition-colors">
-                  {lang==='ko'?'초기화':'Clear'}
+                <button onClick={()=>setKbApplyModal(true)}
+                  className="text-[9px] font-bold text-white bg-indigo-600 hover:bg-indigo-500 px-2 py-0.5 rounded-md transition-colors">
+                  {lang==='ko'?'📥 적용':'📥 Apply'}
                 </button>
               </div>
             )}
@@ -1839,6 +1929,203 @@ Respond ONLY with the JSON below. No other text. Write ALL values in English.
           </div>
         )}
       </main>
+
+      {/* ✅ KB 스테이징 목록 모달 */}
+      {kbStagingView && (
+        <>
+          <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm" onClick={()=>setKbStagingView(false)}/>
+          <div className="fixed inset-x-0 bottom-0 md:inset-auto md:top-1/2 md:left-1/2 md:-translate-x-1/2 md:-translate-y-1/2 z-[130] w-full md:w-[600px] md:max-h-[80vh] flex flex-col bg-white dark:bg-slate-900 rounded-t-2xl md:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700" style={{maxHeight:'90vh'}}>
+            {/* 헤더 */}
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Zap className="w-5 h-5 text-indigo-500"/>
+                  {lang==='ko'?'AI 학습 KB 검토':'AI KB Review'}
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {lang==='ko'
+                    ? '각 항목을 검토 후 승인하면 KB로 적용됩니다. 반려된 항목은 기록에 보존됩니다.'
+                    : 'Review each entry. Approved items are added to KB. Rejected items are preserved in history.'}
+                </p>
+              </div>
+              <button onClick={()=>setKbStagingView(false)} className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="w-5 h-5"/>
+              </button>
+            </div>
+            {/* 탭 */}
+            {['staged','approved','rejected'].map(tab => null) /* 탭 미사용 — 전체 표시 */}
+            {/* 목록 */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {stagingEntries.filter(e=>e.lang===lang).length === 0 ? (
+                <div className="text-center py-12 text-slate-400">
+                  <FileCode className="w-10 h-10 mx-auto mb-3 opacity-30"/>
+                  <p className="text-sm">{lang==='ko'?'저장된 AI KB 항목이 없습니다.':'No AI KB entries saved yet.'}</p>
+                </div>
+              ) : stagingEntries.filter(e=>e.lang===lang).map(item=>(
+                <div key={item.stagingId} className={`rounded-xl border p-4 transition-all ${
+                  item.status==='approved' ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-900/10' :
+                  item.status==='rejected' ? 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 opacity-60' :
+                  'border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/50 dark:bg-indigo-900/10'
+                }`}>
+                  {/* 상태 배지 + 출처 + 날짜 */}
+                  <div className="flex items-start justify-between mb-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        item.status==='approved' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400' :
+                        item.status==='rejected' ? 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400' :
+                        'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+                      }`}>
+                        {item.status==='approved'?'✅ '+(lang==='ko'?'승인':'Approved'):
+                         item.status==='rejected'?'✗ '+(lang==='ko'?'반려':'Rejected'):
+                         '⏳ '+(lang==='ko'?'검토 대기':'Staged')}
+                      </span>
+                      {/* 출처 구분 */}
+                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${
+                        item.entry?._source==='chat'
+                          ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
+                          : 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400'
+                      }`}>
+                        {item.entry?._source==='chat'
+                          ? (lang==='ko'?'💬 채팅':'💬 Chat')
+                          : (lang==='ko'?'📋 로그분석':'📋 Log')}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{new Date(item.savedAt).toLocaleDateString(lang==='ko'?'ko-KR':'en-US')}</span>
+                    </div>
+                    {/* 액션 버튼 */}
+                    {item.status==='staged' && (
+                      <div className="flex gap-2 shrink-0 ml-2">
+                        <button onClick={()=>{const updated=updateStagingStatus(item.stagingId,'approved');setStagingEntries(updated);}}
+                          className="text-[10px] font-bold px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors">
+                          {lang==='ko'?'승인':'Approve'}
+                        </button>
+                        <button onClick={()=>{const updated=updateStagingStatus(item.stagingId,'rejected');setStagingEntries(updated);}}
+                          className="text-[10px] font-bold px-2.5 py-1 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-lg transition-colors">
+                          {lang==='ko'?'반려':'Reject'}
+                        </button>
+                      </div>
+                    )}
+                    {item.status==='rejected' && (
+                      <button onClick={()=>{const updated=updateStagingStatus(item.stagingId,'staged');setStagingEntries(updated);}}
+                        className="text-[10px] font-bold px-2.5 py-1 border border-slate-300 dark:border-slate-600 text-slate-500 rounded-lg ml-2 hover:border-indigo-400 hover:text-indigo-500 transition-colors">
+                        {lang==='ko'?'재검토':'Restore'}
+                      </button>
+                    )}
+                    {item.status==='approved' && (
+                      <button onClick={()=>{const updated=updateStagingStatus(item.stagingId,'staged');setStagingEntries(updated);}}
+                        className="text-[10px] font-bold px-2.5 py-1 border border-slate-300 dark:border-slate-600 text-slate-400 rounded-lg ml-2 hover:border-amber-400 hover:text-amber-500 transition-colors">
+                        {lang==='ko'?'취소':'Undo'}
+                      </button>
+                    )}
+                  </div>
+                  {/* 채팅 출처면 원래 질문 표시 */}
+                  {item.entry?._source==='chat' && item.entry?._question && (
+                    <div className="text-[10px] text-blue-500 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 rounded-lg px-2.5 py-1.5 mb-2 line-clamp-2">
+                      <span className="font-bold">Q: </span>{item.entry._question}
+                    </div>
+                  )}
+                  {/* 항목 내용 */}
+                  <h4 className="text-sm font-bold text-slate-800 dark:text-white mb-1.5 line-clamp-2">{item.entry?.title}</h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{item.entry?.rootCause}</p>
+                </div>
+              ))}
+            </div>
+            {/* 하단 버튼 */}
+            <div className="px-5 py-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-xs text-slate-400">
+                {stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length > 0
+                  ? (lang==='ko' ? `✅ ${stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length}건 승인됨 — 적용 준비 완료` : `✅ ${stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length} approved — Ready to apply`)
+                  : (lang==='ko'?'승인된 항목이 없습니다':'No approved items yet')}
+              </span>
+              <div className="flex gap-2">
+                <button onClick={()=>setKbStagingView(false)}
+                  className="text-sm px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800">
+                  {lang==='ko'?'닫기':'Close'}
+                </button>
+                {stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length > 0 && (
+                  <button onClick={()=>{setKbStagingView(false);setKbApplyModal(true);}}
+                    className="text-sm font-bold px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition-colors">
+                    {lang==='ko'?'📥 KB에 적용':'📥 Apply to KB'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ✅ KB 적용 확인 모달 */}
+      {kbApplyModal && (
+        <>
+          <div className="fixed inset-0 z-[140] bg-black/60 backdrop-blur-sm"/>
+          <div className="fixed inset-x-0 bottom-0 md:inset-auto md:top-1/2 md:left-1/2 md:-translate-x-1/2 md:-translate-y-1/2 z-[150] w-full md:w-[480px] flex flex-col bg-white dark:bg-slate-900 rounded-t-2xl md:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-6">
+            <div className="text-center mb-5">
+              <div className="w-14 h-14 bg-indigo-100 dark:bg-indigo-900/40 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <FileCode className="w-7 h-7 text-indigo-600 dark:text-indigo-400"/>
+              </div>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-2">
+                {lang==='ko'?'KB에 적용하시겠습니까?':'Apply to KB?'}
+              </h2>
+              <p className="text-sm text-slate-500">
+                {lang==='ko'
+                  ? `승인된 KB ${stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length}건을 JSON으로 다운로드합니다.\n다운로드 후 src/data/kb_${lang}.json에 병합 후 git push하면 영구 KB로 저장됩니다.`
+                  : `Download ${stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').length} approved KB entries as JSON.\nMerge into src/data/kb_${lang}.json and git push to permanently save.`}
+              </p>
+            </div>
+
+            {/* 승인 항목 미리보기 */}
+            <div className="bg-slate-50 dark:bg-slate-800 rounded-xl p-3 mb-5 max-h-40 overflow-y-auto">
+              {stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').map(item=>(
+                <div key={item.stagingId} className="flex items-start gap-2 py-1.5 border-b border-slate-200 dark:border-slate-700 last:border-0">
+                  <CheckCircle className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0"/>
+                  <span className="text-xs text-slate-700 dark:text-slate-300 line-clamp-1">{item.entry?.title}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* 액션 버튼 */}
+            <div className="flex gap-3">
+              <button onClick={()=>setKbApplyModal(false)}
+                className="flex-1 py-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+                {lang==='ko'?'취소':'Cancel'}
+              </button>
+              <button onClick={()=>{
+                // JSON 다운로드
+                const approved = stagingEntries.filter(e=>e.lang===lang&&e.status==='approved').map(e=>e.entry);
+                const fileName = `kb_approved_${lang}_${new Date().toISOString().split('T')[0]}.json`;
+                downloadFile(fileName, JSON.stringify(approved, null, 2));
+                // 승인된 항목을 'exported' 처리 (상태 유지, 재다운로드 방지 아님)
+                setKbApplyModal(false);
+                setToasts([{
+                  id: Date.now()+'-kb',
+                  msg: lang==='ko'
+                    ? `${fileName} 다운로드 완료! src/data/kb_${lang}.json에 병합 후 git push 하세요.`
+                    : `${fileName} downloaded! Merge into src/data/kb_${lang}.json and git push.`,
+                  icon: '📥',
+                  color: 'bg-emerald-50 dark:bg-emerald-900/30 border-emerald-200 dark:border-emerald-500/30',
+                }]);
+                setTimeout(()=>setToasts([]), 8000);
+              }}
+                className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold transition-colors flex items-center justify-center gap-2">
+                <FileCode className="w-4 h-4"/>
+                {lang==='ko'?'JSON 다운로드':'Download JSON'}
+              </button>
+            </div>
+
+            {/* 절차 안내 */}
+            <div className="mt-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-500/30 rounded-xl p-3">
+              <p className="text-[10px] text-amber-700 dark:text-amber-400 font-bold mb-1">
+                {lang==='ko'?'📋 KB 영구 저장 절차:':'📋 KB Permanent Storage Steps:'}
+              </p>
+              <ol className="text-[10px] text-amber-600 dark:text-amber-400 space-y-0.5">
+                <li>1. {lang==='ko'?`kb_approved_${lang}_*.json 다운로드`:`Download kb_approved_${lang}_*.json`}</li>
+                <li>2. {lang==='ko'?`src/data/kb_${lang}.json 하단에 항목 추가`:`Append entries to src/data/kb_${lang}.json`}</li>
+                <li>3. {lang==='ko'?'git add → commit → push origin main':'git add → commit → push origin main'}</li>
+                <li>4. {lang==='ko'?'Vercel 자동 배포 → 영구 KB 반영':'Vercel auto-deploy → Permanent KB applied'}</li>
+              </ol>
+            </div>
+          </div>
+        </>
+      )}
 
       <style dangerouslySetInnerHTML={{__html:`
         .custom-scrollbar{scrollbar-width:thin;scrollbar-color:#cbd5e1 transparent;}
