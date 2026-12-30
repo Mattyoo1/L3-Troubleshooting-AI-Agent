@@ -6,7 +6,7 @@
 
 | 브랜치 | 내용 |
 |---|---|
-| `feature/any-key-real-integrations` | L3 에이전트 보완(모든 AI 키 지원, 실제 연동, 보안 수정) |
+| `L3-Troubleshooting-AI-Agent` | L3 에이전트 보완(모든 AI 키 지원, 실제 연동, 보안 수정) |
 | `language-exchange` | 말벗: AI 언어교환·교정·단어장 |
 | `fintech` | 머니보드: 금리·주식·환율 |
 
