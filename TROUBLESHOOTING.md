@@ -8,13 +8,13 @@
 |---|---|
 | `feature/any-key-real-integrations` | L3 에이전트 보완(모든 AI 키 지원, 실제 연동, 보안 수정) |
 | `language-exchange` | 말벗: AI 언어교환·교정·단어장 |
-| `investment-tech` | 머니보드: 금리·주식·환율 |
+| `fintech` | 머니보드: 금리·주식·환율 |
 
 ```bash
 git switch language-exchange            # 보고 싶은 브랜치
 npm ci --ignore-scripts --include=dev
 npm run build
-npm run local                           # http://localhost:3000
+npm run local                           # L3 3001, 말벗 3002, 머니보드 3003 포트
 ```
 
 ## 2. 기능 문제
@@ -89,6 +89,13 @@ curl -X POST https://<사이트>/api/alerts \
 
 **배포했는데 이전 화면이 보임**
 이전 서비스 워커가 남은 경우입니다. 탭을 모두 닫고 다시 열거나, 개발자 도구 > Application > Service Workers에서 Unregister를 누릅니다.
+
+**포트가 이미 사용 중(EADDRINUSE)**
+다른 프로그램이 쓰는 포트입니다. 다른 번호로 띄웁니다.
+
+```powershell
+$env:PORT=3010; npm run local
+```
 
 **push가 403으로 거부됨**
 다른 GitHub 계정으로 로그인된 상태입니다. 저장소 주인 계정을 주소에 적습니다.

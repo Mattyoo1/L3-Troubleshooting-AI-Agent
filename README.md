@@ -20,5 +20,5 @@ Gemini, OpenAI, Claude, OpenRouter, Groq, xAI, DeepSeek, Mistral 중 하나의 A
 ```bash
 npm ci --ignore-scripts --include=dev
 npm test
-npm run build && npm run local   # http://localhost:3000
+npm run build && npm run local   # http://localhost:3002
 ```
