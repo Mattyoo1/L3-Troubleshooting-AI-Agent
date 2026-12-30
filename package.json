@@ -8,6 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "local": "node --env-file-if-exists=.env.local scripts/local.mjs",
     "test": "node --test \"tests/*.test.js\""
   },
   "dependencies": {
