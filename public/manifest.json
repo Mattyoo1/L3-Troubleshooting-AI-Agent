@@ -1,7 +1,7 @@
 {
-  "short_name": "IT Agent",
-  "name": "My IT Agent - Infra Troubleshooting",
-  "description": "인프라 트러블슈팅 AI 에이전트",
+  "short_name": "말벗",
+  "name": "말벗 - AI 언어교환",
+  "description": "AI와 대화하며 외국어를 연습하는 앱",
   "lang": "ko",
   "icons": [
     {
@@ -19,12 +19,12 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "theme_color": "#0B1120",
-  "background_color": "#0B1120",
+  "orientation": "any",
+  "theme_color": "#0f766e",
+  "background_color": "#ffffff",
   "categories": [
-    "productivity",
-    "utilities"
+    "education"
   ],
-  "prefer_related_applications": false
+  "prefer_related_applications": false,
+  "id": "/"
 }

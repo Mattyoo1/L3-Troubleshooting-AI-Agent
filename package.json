@@ -1,5 +1,5 @@
 {
-  "name": "l3-agent",
+  "name": "language-exchange",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -8,14 +8,14 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "local": "node --env-file-if-exists=.env.local scripts/local.mjs",
     "test": "node --test \"tests/*.test.js\""
   },
   "dependencies": {
     "@upstash/redis": "^1.38.0",
     "lucide-react": "^1.14.0",
     "react": "^19.2.5",
-    "react-dom": "^19.2.5",
-    "tailwindcss-animate": "^1.0.7"
+    "react-dom": "^19.2.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

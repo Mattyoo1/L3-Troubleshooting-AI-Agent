@@ -1,38 +1,24 @@
-# L3 Troubleshooting AI Agent
+# 말벗
 
-인프라 장애 로그를 넣으면 과거 사례(KB)를 찾거나 AI가 원인과 조치를 제안하는 웹앱(PWA)입니다.
+AI와 대화하며 외국어를 연습하는 웹앱(PWA)입니다. 영어, 일본어, 중국어(간체), 스페인어, 프랑스어, 독일어, 베트남어를 지원합니다.
 
-## AI 연결
+- **상황 연습:** 주문, 면접 같은 상황에서 대화하고 바로 교정받습니다.
+- **언어교환:** AI 상대가 외국어로 대화하고, 틀린 한국어 문장을 고쳐 달라고 부탁합니다. 실제 사람과 연결하지 않습니다.
+- **교정:** 내가 쓴 글을 고치고 이유를 설명합니다.
+- **단어장:** 간격 반복으로 복습하고 파일로 옮길 수 있습니다.
 
-화면 오른쪽 위 **AI 연결**에 API 키를 넣으면 회사를 알아내고, 그 키로 쓸 수 있는 모델 목록을 불러옵니다.
-지원: Google Gemini, OpenAI, Anthropic Claude, OpenRouter, Groq, xAI, DeepSeek, Mistral.
-키 모양만으로 회사를 알 수 없으면 직접 고릅니다.
+Gemini, OpenAI, Claude, OpenRouter, Groq, xAI, DeepSeek, Mistral 중 하나의 API 키가 필요합니다. 키는 서버에 저장하지 않습니다.
+음성 입력은 브라우저 기능이라, 브라우저에 따라 음성이 브라우저 회사의 서버로 전송될 수 있습니다. 대화 내용은 선택한 AI 회사로 전송되므로 개인정보를 쓰지 마세요.
 
-- 키는 이 서버를 거쳐 해당 AI 회사로만 전달하며 서버에 저장하지 않습니다.
-- 기본은 탭을 닫으면 지워집니다. "이 기기에 기억"을 켜면 암호화해 브라우저에 저장합니다.
-- IP, 비밀번호, 키, 개인정보로 보이는 값은 보내기 전에 가립니다. 모든 형태를 찾지는 못합니다.
+## 모바일에서 쓰기
 
-## 실제 연동
+- **지금 바로:** 휴대폰 브라우저로 배포 주소를 열고 "홈 화면에 추가"를 누르면 앱처럼 실행됩니다. 휴대폰에서는 HTTPS 주소가 필요합니다.
+- **스토어 앱:** Capacitor로 감쌀 수 있지만 그대로는 부족합니다. API 주소와 허용 Origin을 바꾸고, 키를 기기 보안 저장소에 두어야 합니다. 앱 안에서는 브라우저 음성 기능이 동작하지 않을 수 있어 음성 플러그인이 필요합니다.
 
-`.env.example`의 값을 Vercel 환경변수에 넣은 기능만 켜집니다. 넣지 않은 기능은 화면에 "설정 필요"로 표시됩니다.
-
-| 기능 | 필요한 것 |
-|---|---|
-| 관리자 로그인 | `ADMIN_PASSWORD`, `SESSION_SECRET` |
-| 알림 저장, 공유 KB, 서버 전체 호출 제한 | Upstash Redis |
-| Grafana/Alertmanager 알림 수신 | 위 두 가지와 `ALERT_WEBHOOK_TOKEN` |
-| Slack, 메일 전송 | `SLACK_WEBHOOK_URL` / Resend 설정 |
-| 원격 복구 | 관리자 로그인과 AWX 설정 |
-
-원격 복구는 `AWX_TEMPLATES`에 적은 AWX Job Template만 실행합니다. AI가 만든 스크립트는 서버로 보내지 않습니다.
-AWX 토큰에는 해당 템플릿의 실행 권한만 주세요.
-
-## 개발
+## 실행
 
 ```bash
-npm ci
+npm ci --ignore-scripts --include=dev
 npm test
-npm run lint
-npm run build
-vercel dev   # 화면과 /api를 함께 실행
+npm run build && npm run local   # http://localhost:3000
 ```
