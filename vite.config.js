@@ -39,7 +39,7 @@ export default defineConfig({
       // ✅ 로컬 개발 시 /api/* → vercel dev 서버로 프록시
       // vercel dev를 별도 터미널에서 실행 (기본 포트 3000)
       '/api': {
-        target: 'http://localhost:3000',
+        target: 'http://localhost:3003',
         changeOrigin: true,
         secure: false,
       },

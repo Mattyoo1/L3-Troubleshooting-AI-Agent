@@ -24,5 +24,5 @@
 ```bash
 npm ci --ignore-scripts --include=dev
 npm test
-npm run build && npm run local   # http://localhost:3000
+npm run build && npm run local   # http://localhost:3003
 ```
