@@ -1,7 +1,7 @@
 {
-  "short_name": "IT Agent",
-  "name": "My IT Agent - Infra Troubleshooting",
-  "description": "인프라 트러블슈팅 AI 에이전트",
+  "short_name": "머니보드",
+  "name": "머니보드 - 금리·주식·환율",
+  "description": "예금·적금 금리, 주식 시세, 환율을 한곳에서 확인하는 앱",
   "lang": "ko",
   "icons": [
     {
@@ -19,12 +19,12 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "theme_color": "#0B1120",
-  "background_color": "#0B1120",
+  "orientation": "any",
+  "theme_color": "#1e40af",
+  "background_color": "#ffffff",
   "categories": [
-    "productivity",
-    "utilities"
+    "finance"
   ],
-  "prefer_related_applications": false
+  "prefer_related_applications": false,
+  "id": "/"
 }
