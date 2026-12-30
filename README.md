@@ -34,8 +34,8 @@ npm ci
 npm test
 npm run lint
 npm run build
-npm run local   # http://localhost:3000 (화면과 /api를 함께 실행)
+npm run local   # http://localhost:3001 (화면과 /api를 함께 실행)
 ```
 
 수정 내용과 문제 해결 방법은 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)에 있습니다.
-앱별 브랜치: `language-exchange`(말벗), `investment-tech`(머니보드)
+앱별 브랜치: `language-exchange`(말벗), `fintech`(머니보드)
