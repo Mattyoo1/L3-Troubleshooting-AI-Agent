@@ -16,7 +16,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ received: alerts.length, sent: await notify(alerts) });
   }
   if (!guard(req, res, ['GET', 'POST'])) return;
-  if (!requireAdmin(req, res)) return;
+  if (!(await requireAdmin(req, res))) return;
   try {
     if (req.method === 'GET') return res.status(200).json({ alerts: await listAlerts() });
     // 관리자가 누르는 연동 시험: Slack·메일로 실제 전송한다.

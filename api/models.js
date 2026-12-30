@@ -8,11 +8,12 @@ export default async function handler(req, res) {
   if (!guard(req, res, ['POST'])) return;
   if (await limited(req, res, 'models', 15, 60)) return;
   const { apiKey, provider } = readBody(req);
-  const key = String(apiKey || '').trim();
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
   if (!isPlausibleKey(key)) return res.status(400).json({ error: 'API key required' });
   if (provider && !isProvider(provider)) return res.status(400).json({ error: 'Unknown provider' });
   const candidates = provider ? [provider] : detectProviders(key);
-  if (!candidates.length) return res.status(422).json({ error: 'Choose a provider', needProvider: true });
+  // 회사가 확실하지 않으면 보내지 않고 묻는다. 여러 곳에 시험하면 키가 다른 회사에 넘어간다.
+  if (candidates.length !== 1) return res.status(422).json({ error: 'Choose a provider', needProvider: true });
 
   let unreachable = false;
   for (const id of candidates) {

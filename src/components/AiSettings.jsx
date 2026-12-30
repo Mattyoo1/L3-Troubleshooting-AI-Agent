@@ -20,7 +20,7 @@ export default function AiSettings({ lang, connections, onChange, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const guess = detectProviders(key);
-  const ask = key.trim().length >= 16 && guess.length === 0;
+  const ask = key.trim().length >= 16 && guess.length !== 1;
   const current = items[active];
 
   const connect = async (e) => {
@@ -28,7 +28,7 @@ export default function AiSettings({ lang, connections, onChange, onClose }) {
     setBusy(true); setError('');
     try {
       const r = await api('models', { method: 'POST', body: { apiKey: key.trim(), ...(ask && { provider: picked }) } });
-      onChange({ active: r.provider, remember, items: { ...items, [r.provider]: { key: key.trim(), model: r.defaultModel, models: r.models } } });
+      onChange({ ...connections, active: r.provider, items: { ...items, [r.provider]: { key: key.trim(), model: r.defaultModel, models: r.models } } });
       setKey(''); setAdding(false);
     } catch (err) {
       setError(err.status === 401 ? t.bad : err.status === 429 ? t.many : t.down);
@@ -38,7 +38,7 @@ export default function AiSettings({ lang, connections, onChange, onClose }) {
     const rest = { ...items };
     delete rest[active];
     const next = Object.keys(rest)[0] || '';
-    onChange({ active: next, remember, items: rest });
+    onChange({ ...connections, active: next, items: rest });
     setAdding(!next);
   };
 
@@ -78,7 +78,7 @@ export default function AiSettings({ lang, connections, onChange, onClose }) {
         {adding && (
           <form onSubmit={connect} className="space-y-3">
             <label className="block text-xs font-bold">{t.key}
-              <input type="password" value={key} onChange={(e) => { setKey(e.target.value); setError(''); }} placeholder={t.ph} autoComplete="off" spellCheck={false} autoFocus
+              <input type="password" value={key} onChange={(e) => { setKey(e.target.value); setPicked(''); setError(''); }} placeholder={t.ph} autoComplete="off" spellCheck={false} autoFocus
                 className="mt-1 w-full text-sm font-mono font-normal bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2.5" />
             </label>
             {guess.length === 1 && <p className="text-xs text-emerald-700 dark:text-emerald-400">{PROVIDERS[guess[0]].label} {t.found}</p>}
@@ -86,7 +86,7 @@ export default function AiSettings({ lang, connections, onChange, onClose }) {
               <label className="block text-xs font-bold">{t.which}
                 <select required value={picked} onChange={(e) => setPicked(e.target.value)} className="mt-1 w-full text-sm font-normal bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-2.5">
                   <option value="" />
-                  {Object.entries(PROVIDERS).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
+                  {Object.entries(PROVIDERS).filter(([id]) => !guess.length || guess.includes(id)).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
                 </select>
               </label>
             )}

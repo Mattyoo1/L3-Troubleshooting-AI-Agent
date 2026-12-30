@@ -11,7 +11,7 @@ const call = (cfg, path, init = {}) => fetch(`${cfg.url}/api/v2/${path}`, {
 // AI가 만든 스크립트나 화면에서 넘어온 변수는 서버로 보내지 않는다.
 export default async function handler(req, res) {
   if (!guard(req, res, ['GET', 'POST'])) return;
-  if (!requireAdmin(req, res)) return;
+  if (!(await requireAdmin(req, res))) return;
   const cfg = awxConfig();
   if (!cfg.ready) return res.status(503).json({ error: 'AWX is not configured' });
   try {

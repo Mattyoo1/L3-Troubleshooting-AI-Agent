@@ -17,8 +17,11 @@ globalThis.fetch = async (url, init = {}) => {
       c = c.toLowerCase();
       if (c === 'incr') return (counters[k] = (counters[k] || 0) + 1);
       if (c === 'hset') { (hash[k] ||= {})[a[0]] = a[1]; return 1; }
-      if (c === 'hdel') { delete hash[k]?.[a[0]]; return 1; }
+      if (c === 'hdel') { a.forEach((f) => delete hash[k]?.[f]); return 1; }
       if (c === 'hgetall') return Object.entries(hash[k] || {}).flat();
+      if (c === 'set') { (hash.kv ||= {})[k] = a[0]; return 'OK'; }
+      if (c === 'get') return hash.kv?.[k] ?? null;
+      if (c === 'hexists') return Number(!!hash[k]?.[a[0]]);
       if (c === 'hlen') return Object.keys(hash[k] || {}).length;
       return 1;
     };
@@ -118,4 +121,39 @@ test('공유 KB: 관리자만, 저장 전 마스킹', async () => {
   assert.equal((await call('kb', { cookie, body })).status, 200);
   const e = (await call('kb', { method: 'GET', cookie })).body.entries[0].entry;
   assert.ok(!e.cliMock.includes('10.9.8.7'));
+});
+
+test('회사가 모호한 키는 어디에도 보내지 않고 묻는다', async () => {
+  calls.length = 0;
+  const r = await call('models', { body: { apiKey: 'sk-' + 'a'.repeat(48) } });
+  assert.equal(r.status, 422); assert.ok(!calls.some((c) => /openai|deepseek/.test(c.url)));
+  upstream = (u) => /openai|deepseek/.test(u) ? json({}, 503) : null;
+  await call('models', { body: { apiKey: 'sk-' + 'a'.repeat(48), provider: 'openai' } });
+  assert.ok(!calls.some((c) => c.url.includes('deepseek'))); upstream = null;
+});
+test('이상한 타입의 입력은 400', async () => {
+  let deep = []; for (let i = 0; i < 5000; i++) deep = [deep];
+  const ok = { provider: 'claude', apiKey: KEY, model: 'm' };
+  for (const body of [{ ...ok, apiKey: { toString: 1 } }, { ...ok, messages: [{ content: { toString: 1 } }] }, { ...ok, messages: [{ content: deep }] }, { ...ok, messages: [null] }, { ...ok, messages: [{ content: 'a' }], systemPrompt: {} }]) assert.equal((await call('chat', { body })).status, 400);
+  assert.equal((await call('models', { body: { apiKey: { toString: 1 } } })).status, 400);
+});
+test('막힌 요청은 Redis를 더 쓰지 않는다', async () => {
+  for (let i = 0; i < 31; i++) await call('chat', { from: 'flood', body: {} });
+  calls.length = 0;
+  for (let i = 0; i < 50; i++) assert.equal((await call('chat', { from: 'flood', body: {} })).status, 429);
+  assert.equal(calls.length, 0);
+});
+test('로그아웃한 쿠키는 다시 쓸 수 없다', async () => {
+  const cookie = await login();
+  assert.equal((await call('session', { method: 'GET', cookie })).body.admin, true);
+  await call('session', { method: 'DELETE', cookie, body: {} });
+  assert.equal((await call('session', { method: 'GET', cookie })).body.admin, false);
+  assert.equal((await call('kb', { method: 'GET', cookie })).status, 401);
+});
+test('알림의 id·severity도 원문을 남기지 않고, 잘린 비밀값도 저장하지 않는다', async () => {
+  await call('alerts', { headers: { authorization: `Bearer ${HOOK}`, origin: undefined }, body: { alerts: [{ status: 'firing', labels: { alertname: 'Down', instance: '10.1.2.3:9100', severity: 'pw=1' } }] } });
+  assert.ok(!JSON.stringify(hash['l3:alerts']).match(/10\.1\.2\.3|pw=1/));
+  const cookie = await login();
+  await call('kb', { cookie, body: { lang: 'ko', entry: { id: 'TS-CUT-1', title: 'x'.repeat(170) + ' postgres://app:Hunter2xyz9999@db/x' } } });
+  assert.ok(!JSON.stringify(hash['l3:kb']).includes('Hunter2'));
 });
