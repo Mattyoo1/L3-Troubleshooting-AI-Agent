@@ -147,3 +147,6 @@ Vite (또는 다른 번들러) 빌드 결과물 (⭐ 중요)
 
 dist/
 dist-ssr/
+.vercel
+.env*
+!.env.example
