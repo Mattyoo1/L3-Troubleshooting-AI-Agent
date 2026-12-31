@@ -15,7 +15,11 @@ export default async function handler(req, res) {
   const page = async (code, no) => {
     const q = new URLSearchParams({ auth: key, topFinGrpNo: code, pageNo: String(no) });
     const { result } = await getJson(`https://finlife.fss.or.kr/finlifeapi/${SERVICES[kind]}.json?${q}`);
-    if (result?.err_cd !== '000') throw new UpstreamError(502, `금융감독원 오류 ${String(result?.err_cd ?? '').slice(0, 10)}`);
+    if (result?.err_cd !== '000') {
+      // 기관이 알려 준 이유를 보여 주되, 키가 섞여 있으면 지운다.
+      const why = String(result?.err_msg || result?.err_cd || '알 수 없는 오류').split(key).join('***').slice(0, 120);
+      throw new UpstreamError(400, `금융감독원: ${why}`);
+    }
     return result;
   };
   const load = async ([group, code]) => {

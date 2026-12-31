@@ -19,7 +19,7 @@ test('금리: 두 권역과 여러 페이지를 합친다', async () => {
   assert.equal((await call('rates', { key: KEY, kind: 'constructor' })).status, 400);
   assert.equal((await call('rates', { key: KEY, kind: 'deposit' }, { origin: 'https://evil.test' })).status, 403);
   up = () => J({ result: { err_cd: '010', err_msg: KEY } });
-  const bad = await call('rates', { key: KEY, kind: 'deposit' }); assert.equal(bad.status, 502); assert.ok(!JSON.stringify(bad.body).includes(KEY));
+  const bad = await call('rates', { key: KEY, kind: 'deposit' }); assert.equal(bad.status, 400); assert.match(bad.body.error, /금융감독원/); assert.ok(!JSON.stringify(bad.body).includes(KEY));
 });
 test('환율: 키 오류와 날짜 검사', async () => {
   up = () => J([{ result: 3, cur_unit: null }]);
